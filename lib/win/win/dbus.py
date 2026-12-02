@@ -69,6 +69,12 @@ def minimized_windows(wc):
     return [w for w in reversed(normal_windows(wc)) if w.get("in_current_workspace") and wc.details(w["id"]).get("minimized")]
 
 
+def selectable_windows(wc):
+    """配置などで、窓を指定して拾える窓: 最小化されていない窓（前面に近い順）のあとに、最小化されている窓。
+    最小化されている窓も、指定すれば置くときに元に戻す（一覧には出るので、拾えないと食い違う）。"""
+    return usable_windows(wc) + minimized_windows(wc)
+
+
 def match(w, sel):
     if sel.isdigit() and len(sel) >= 5:
         return w["id"] == int(sel)

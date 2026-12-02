@@ -15,7 +15,7 @@ from .i18n import tr
 from .screen import default_screen, find_screen, load_config
 from .layouts import compute_rects, resolve_layout
 from .shortcuts import WIN_BIN
-from .dbus import WindowCalls, find_windows, focused, is_multi, normal_windows, usable_windows
+from .dbus import WindowCalls, find_windows, focused, is_multi, normal_windows, selectable_windows, usable_windows
 from .store import launch_for_class, load_apps
 
 
@@ -170,7 +170,7 @@ def expand_multi(wc, sels, n):
         return sels
     free = n - sum(1 for x in sels if not is_multi(x))
     out, used = [], set()
-    pool = usable_windows(wc)
+    pool = selectable_windows(wc)
     for x in sels:                                        # 個別に指定した窓は、複数の指定から除く（同じ窓が 2 つのタイルに入らないように）
         if not is_multi(x) and x not in ("-", "_") and not x.startswith("!") and x.lower() != "@pick":
             hit = [w for w in find_windows(wc, parse_window_spec(x)[0], pool) if w["id"] not in used]
@@ -219,7 +219,7 @@ def cmd_layout(args):
         sels = expand_multi(wc, sels, n)
         if len(sels) > n:
             raise WinError(tr("タイルは {0} 枚ですが、窓の指定が {1} 個あります").format(n, len(sels)))
-        pool = usable_windows(wc)
+        pool = selectable_windows(wc)
         taken = set()
         seen_groups, grouped = {}, None
         for i, sel in enumerate(sels):                            # グループのメンバーは、ほかのタイルの窓として拾わない（指定の順に関係なく）
@@ -281,7 +281,7 @@ def cmd_layout(args):
             for w, i in zip(best, idxs):
                 plan[i] = ("win", w)
         if rest:
-            others = [w for w in pool if w["id"] not in taken]
+            others = [w for w in usable_windows(wc) if w["id"] not in taken]      # 自動で埋めるのは、最小化されていない窓だけ
             for i in range(len(sels), n):
                 if others:
                     plan[i] = ("win", others.pop(0))
