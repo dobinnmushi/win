@@ -10,7 +10,7 @@ from .desktop import flash_focus
 from .screen import load_config, resolve_monitor
 from .store import MONITOR_HELP
 from .placement import cmd_layout
-from .simple import cmd_focus, cmd_layouts, cmd_list, cmd_desktop, cmd_stats, cmd_send, cmd_undo, cmd_shortcuts
+from .simple import cmd_slots, cmd_focus, cmd_layouts, cmd_list, cmd_desktop, cmd_stats, cmd_send, cmd_undo, cmd_shortcuts
 from .usage import record
 from .nav import cmd_nav
 from .sets import cmd_run, cmd_set
@@ -29,6 +29,9 @@ def main(argv=None):
     if len(sys.argv) >= 2 and sys.argv[1] == "_prompt":
         run_prompt()
         return 0
+    if len(sys.argv) >= 2 and sys.argv[1] == "_cmdline":
+        from .cmdline import run_cmdline          # ウィンドウ操作モードのコマンドライン（拡張が常駐で起こす）。使うときだけ読み込む
+        return run_cmdline()
     if len(sys.argv) >= 6 and sys.argv[1] == "_nvprompt":
         run_nvprompt(*sys.argv[2:6])
         return 0
@@ -93,6 +96,9 @@ def build_parser():
     p = sub.add_parser("list", help=tr("窓の一覧"))
     p.add_argument("-a", "--all", action="store_true", help=tr("通常の窓以外も表示"))
     p.set_defaults(fn=cmd_list)
+
+    p = sub.add_parser("slots", help=tr("いまの並びのタイル（番号・枠・重なった窓）を JSON で出す（ウィンドウ操作モードの拡張が使う）"))
+    p.set_defaults(fn=cmd_slots)
 
     p = sub.add_parser("layouts", help=tr("登録済みの型の一覧"))
     p.set_defaults(fn=cmd_layouts)

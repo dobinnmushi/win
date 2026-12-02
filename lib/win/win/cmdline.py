@@ -1,0 +1,188 @@
+"""ウィンドウ操作モード（GNOME Shell の拡張 win-mode）の補助プロセス（win _cmdline）。拡張が常駐で起こす。
+
+標準入力から 1 行 1 JSON の依頼を読み、標準出力へ 1 行 1 JSON で答える（どの答えにも、依頼の "id" を付ける）。
+  {"op": "complete", "line": "入力中の行"}  → {"start": 最後の語の始まり, "cands": [{"ins", "label", "desc", "wid"?}], "sig": 書式 | null}
+  {"op": "run", "line": "実行する行"}       → {"kind": "done" | "show" | "error", "text": 出力か理由}
+  {"op": "history"}                         → {"lines": [履歴（古い順）]}
+  {"op": "slots"}                           → win slots と同じ（いまの並びのタイル）。Python を起こさずに取れる
+  {"op": "windows"}                         → {"windows": [{"id", "sel", "cls", "title", "focus", "min"}]}（前面に近い順）
+  {"op": "layouts"}                         → {"layouts": [{"name", "expr", "n", "rects": [[x, y, w, h]…]}]}（基準のモニタの作業領域に当てはめた、タイルの位置）
+  {"op": "save_preview"} / {"op": "group_members"} → セット保存の中身 / グループごとのメンバー
+  {"op": "apps"}                            → {"apps": [{"name", "desc", "icon", "cmd"}]}（起動できるアプリ）
+  {"op": "sets"} / {"op": "commands"} / {"op": "groups"} → 選択の一覧に出す行 [{"name", "desc"}]
+候補は win prompt・win lsp と同じ suggest()、実行は win prompt と同じ prompt_execute() で、内容が食い違わない。
+Python を起こす費用（約 0.3 秒）を、キー 1 回ごとに払わないために、常駐させる。
+"""
+
+import difflib
+import json
+import re
+import shlex
+import sys
+
+from .appstate import tile_stacks
+from .common import WinError
+from .dbus import WindowCalls, normal_windows, selector_for
+from .ext import EXT, load_extensions
+from .groups import load_groups
+from .i18n import tr
+from .layouts import compute_rects
+from .lsp import WinLsp
+from .prompt import SUBCOMMANDS, load_history, prompt_execute, suggest
+from .screen import _DEFAULT_SCREEN, default_screen, load_config
+from .sets import set_summary
+from .tilepick import app_commandline, list_apps
+from .store import describe_command, load_commands, load_sets, signature_parts
+
+
+class CmdLine:
+    def __init__(self):
+        load_extensions()
+        self.lsp = WinLsp()                       # 候補の材料（型・登録コマンド・セット・拡張の命令）を持つ
+        self.wc = WindowCalls()
+        self.win_ids = {}                         # 候補の挿入文字列 → 窓の ID（窓を指す候補の、画面でのプレビューに使う）
+
+    def refresh_windows(self):
+        try:
+            ws = normal_windows(self.wc)
+        except WinError:
+            ws = []
+        self.lsp.spec["windows"] = [{"sel": selector_for(w, ws), "cls": w.get("wm_class") or "",
+                                     "title": (w.get("title") or "")[:60]} for w in reversed(ws)]
+        self.win_ids = {shlex.quote(selector_for(w, ws)): w["id"] for w in ws}
+
+    def complete(self, line):
+        body = self.lsp.strip_win(line.lstrip())
+        self.refresh_windows()
+        cands = []
+        for ins, desc in suggest(body, self.lsp.spec):
+            word = ins.rstrip(" ")
+            try:
+                label = shlex.split(word)[0] if word.startswith(("'", '"')) else word        # 表示は引用符なし、挿入は引用符つき
+            except (ValueError, IndexError):
+                label = word
+            c = {"ins": ins, "label": label, "desc": desc}
+            if word in self.win_ids:
+                c["wid"] = self.win_ids[word]
+            cands.append(c)
+        sp = signature_parts(body)
+        sig = None if sp is None else {"cmd": sp["cmd"], "summary": sp["summary"], "active": sp["active"],
+                                       "items": [list(t) for t in sp["items"]]}
+        return {"start": line.rfind(" ") + 1, "cands": cands, "sig": sig}
+
+    def run(self, line):
+        try:
+            argv = shlex.split(line)
+        except ValueError:
+            argv = []
+        argv = argv[1:] if argv and argv[0] == "win" else argv
+        known = [c for c, _ in SUBCOMMANDS] + list(EXT) + ["slots"]
+        if argv and argv[0] not in known:             # 知らない命令は、argparse の長い usage ではなく、近い命令を添えた 1 行にする
+            near = difflib.get_close_matches(argv[0], known, n=3)
+            return {"kind": "error", "text": tr("知らない命令です: {0}").format(argv[0]) + (tr("（近い命令: {0}）").format(" ".join(near)) if near else "")}
+        kind, text = prompt_execute(self.wc, line, settle=0)
+        text = text or ""
+        if kind == "error" and text.startswith("usage:"):           # 引数の誤り: usage の行は省き、理由の行だけ
+            text = re.sub(r"^.*?error: ", "", text.strip().splitlines()[-1])
+        return {"kind": kind, "text": text}
+
+    # ---- 窓の並び・一覧 ----
+
+    def slots(self):
+        tiles = [{"index": st["index"], "rect": list(st["rect"]), "layers": [w["id"] for w in st["layers"]], "top": st["top"]}
+                 for st in tile_stacks(self.wc)]
+        focus = next((w["id"] for w in normal_windows(self.wc) if w.get("focus")), None)
+        return {"tiles": tiles, "focus": focus}
+
+    def windows(self):
+        ws = normal_windows(self.wc)
+        out = []
+        for w in reversed(ws):
+            d = self.wc.details(w["id"])
+            out.append({"id": w["id"], "sel": selector_for(w, ws), "cls": w.get("wm_class") or "", "title": (w.get("title") or "")[:80],
+                        "focus": bool(w.get("focus")), "min": bool(d.get("minimized"))})
+        return {"windows": out}
+
+    def layouts(self):
+        cfg = load_config()
+        area = default_screen().work_area(cfg)
+        items = []
+        for name, expr in cfg["layouts"].items():
+            try:
+                rects = compute_rects(expr, area, cfg["gap"])
+            except WinError:
+                continue
+            items.append({"name": name, "expr": expr, "n": len(rects), "rects": [list(r) for r in rects]})
+        return {"layouts": items, "area": list(area)}
+
+    def sets(self):
+        return {"items": [{"name": n, "desc": set_summary(c)} for n, c in load_sets().items()]}
+
+    def commands(self):
+        return {"items": [{"name": n, "desc": describe_command(c)} for n, c in load_commands().items()]}
+
+    def groups(self):
+        out = []
+        for name, g in load_groups(self.wc).items():
+            out.append({"name": name, "desc": tr("{0} 枚: ").format(len(g["members"])) + " ".join(m.get("cls", "") for m in g["members"])})
+        return {"items": out}
+
+    def save_preview(self):
+        """win save が保存する中身（書き込まずに）。保存の前に見せる。"""
+        from .appstate import arrangement_lines
+        lines, notes, count = arrangement_lines(self.wc, ())
+        return {"lines": lines, "notes": notes, "count": count, "existing": list(load_sets())}
+
+    def group_members(self):
+        ws = normal_windows(self.wc)
+        byid = {w["id"]: w for w in ws}
+        out = []
+        for name, g in load_groups(self.wc).items():
+            out.append({"name": name, "members": [
+                {"id": m["id"], "sel": selector_for(byid[m["id"]], ws), "cls": m.get("cls", ""), "title": (byid[m["id"]].get("title") or "")[:60]}
+                for m in g["members"] if m["id"] in byid]})
+        return {"groups": out}
+
+    def apps(self):
+        """起動できるアプリ（名前順）。cmd は、窓の指定に使う `!コマンド` の中身。"""
+        import shlex as _sh
+        from gi.repository import Gio
+        out = []
+        for a in list_apps():
+            info = Gio.DesktopAppInfo.new(a["id"])
+            cmd = app_commandline(info) if info else ""
+            if cmd:
+                out.append({"name": a["name"], "desc": a["desc"], "icon": a["icon"], "cmd": cmd})
+        return {"apps": out}
+
+    def handle(self, req):
+        _DEFAULT_SCREEN[0] = None                 # 基準のモニタは、依頼ごとに決め直す（常駐なので、前の依頼のものを引きずらない）
+        op = req.get("op")
+        if op == "complete":
+            return self.complete(req.get("line", ""))
+        if op == "run":
+            return self.run(req.get("line", ""))
+        if op == "history":
+            return {"lines": load_history()}
+        if op in ("slots", "windows", "layouts", "sets", "commands", "groups", "apps", "save_preview", "group_members"):
+            return getattr(self, op)()
+        return {"error": f"知らない依頼です: {op}"}
+
+
+def run_cmdline():
+    sys.argv = sys.argv[:1]                   # cli.main は sys.argv の先頭を見て _cmdline などへ振り分けるので、命令を中で実行するとき入れ子にならないよう外す
+    cl = CmdLine()
+    for raw in sys.stdin:
+        raw = raw.strip()
+        if not raw:
+            continue
+        req = {}
+        try:
+            req = json.loads(raw)
+            res = cl.handle(req)
+        except Exception as e:                    # 1 つの依頼の失敗で止まらない
+            res = {"error": f"{type(e).__name__}: {e}"}
+        res["id"] = req.get("id")
+        sys.stdout.write(json.dumps(res, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+    return 0

@@ -644,8 +644,9 @@ def bare_window_to_pick(argv, line):
     return argv, line
 
 
-def prompt_execute(wc, line):
-    """入力欄で打った 1 行を実行する。("done", None)・("show", 出力)・("error", 説明) のどれかを返す。"""
+def prompt_execute(wc, line, settle=0.25):
+    """入力欄で打った 1 行を実行する。("done", None)・("show", 出力)・("error", 説明) のどれかを返す。
+    settle: 入力窓が閉じて、元の窓にフォーカスが戻るのを待つ秒数（拡張のコマンドラインからは 0）。"""
     try:
         argv = shlex.split(line)
     except ValueError as e:
@@ -657,7 +658,8 @@ def prompt_execute(wc, line):
     if argv[0] == "prompt":
         return "error", tr("ここでは prompt は使えません")
     argv, line = bare_window_to_pick(argv, line)
-    time.sleep(0.25)            # 入力窓が閉じて、元の窓にフォーカスが戻るのを待つ
+    if settle:
+        time.sleep(settle)      # 入力窓が閉じて、元の窓にフォーカスが戻るのを待つ
     rc, so, se = run_inline(argv)
     if rc == 0:
         if not (argv[0] == "layout" and any(a in ("-i", "--interactive") for a in argv)):

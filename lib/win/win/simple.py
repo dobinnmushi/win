@@ -1,5 +1,6 @@
 """list・focus・move・size・state・close など。"""
 
+import json
 import time
 
 from .common import CONFIG, WinError
@@ -13,6 +14,17 @@ from .undo import begin, entries, undo_last
 from .placement import describe, launch, parse_window_spec
 from .store import launch_for_class
 from .desktop import desktops, switch_desktop, switch_relative
+
+
+def cmd_slots(args):
+    """いまの並びのタイル（番号・枠・重なった窓）を JSON で出す（ウィンドウ操作モードの拡張が使う）。"""
+    from .appstate import tile_stacks
+    wc = WindowCalls()
+    tiles = [{"index": st["index"], "rect": list(st["rect"]), "layers": [w["id"] for w in st["layers"]], "top": st["top"]}
+             for st in tile_stacks(wc)]
+    focus = next((w["id"] for w in normal_windows(wc) if w.get("focus")), None)
+    print(json.dumps({"tiles": tiles, "focus": focus}, ensure_ascii=False))
+    return 0
 
 
 def cmd_list(args):

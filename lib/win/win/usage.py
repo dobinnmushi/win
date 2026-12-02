@@ -12,7 +12,7 @@ import time
 STATE_DIR = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")), "win")
 USAGE_FILE = os.environ.get("WIN_USAGE") or os.path.join(STATE_DIR, "usage.log")
 OFF_FILE = USAGE_FILE + ".off"
-SKIP = {"lsp", "stats"}        # エディタが常駐で起こすもの・この集計そのもの
+SKIP = {"lsp", "stats", "slots"}        # エディタが常駐で起こすもの・この集計そのもの・ウィンドウ操作モードの拡張が裏で呼ぶもの
 
 
 def invoked_via():
