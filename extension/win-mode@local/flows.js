@@ -185,13 +185,42 @@ async function layout(ext, fixedName) {
         ext._notify(`その型はありません: ${fixedName}`);
         return;
     }
+    // 型の式（略記 2,1 や 1,h(1,1) など）として読める入力は、そのまま式として使う行を先頭に出す
+    const looksLikeExpr = t => /^[\d\s.,/():]+$/.test(t) || /^(full|v\(|h\()/.test(t);
+    const exprCache = new Map();                       // 式 → 当てはめた結果（{rects, n, ...} か {error}）
+    const resolveExpr = async text => {
+        if (!exprCache.has(text)) {
+            try { exprCache.set(text, await ext._helper.request({op: 'layout_expr', expr: text})); }
+            catch (e) { exprCache.set(text, {error: String(e)}); }
+        }
+        return exprCache.get(text);
+    };
+    let current = null;                                // いま強調している行（非同期の結果が古い行のものなら捨てる）
     ext._picker.open({
-        title: '型', placeholder: '型を絞り込み', tab: true,
+        title: '型', placeholder: '型を絞り込み／式をそのまま入力（例: 2,1  1,2:1/1）', tab: true,
         items: layouts.map(l => ({label: l.name, desc: `${l.expr}   ·   タイル ${l.n} 枚`, value: l})),
+        extra: text => {
+            const t = text.trim();
+            return t && looksLikeExpr(t) ? [{label: `式として使う: ${t}`, desc: '入力をそのまま型の式として読む', extra: true, value: {expr: t}}] : [];
+        },
         hint: '↑↓ 選択（位置が背後に出る）   Enter タイルごとに窓を選ぶ   Tab 前面の窓から自動   Esc 取り消し',
-        onHighlight: it => it ? ext._previewTiles(it.value.rects, -1) : ext._clearPreview(),
-        onSelect: (it, via) => {
-            if (via === 'tab') { ext._clearPreview(); ext._runLine(`layout ${quote(it.value.name)}`, true); } else tileLoop(ext, it.value);
+        onHighlight: async it => {
+            current = it;
+            if (!it) { ext._clearPreview(); return; }
+            if (!it.value.expr) { ext._previewTiles(it.value.rects, -1); return; }
+            const r = await resolveExpr(it.value.expr);
+            if (current !== it || !ext._root) return;
+            if (r.error) ext._clearPreview(); else ext._previewTiles(r.rects, -1);
+        },
+        onSelect: async (it, via) => {
+            let l = it.value;
+            if (l.expr) {
+                const r = await resolveExpr(l.expr);
+                if (r.error) { ext._clearPreview(); ext._notify(r.error); return; }
+                if (!ext._root) return;
+                l = r;
+            }
+            if (via === 'tab') { ext._clearPreview(); ext._runLine(`layout ${quote(l.name)}`, true); } else tileLoop(ext, l);
         },
         onCancel: () => ext._clearPreview(),
     });

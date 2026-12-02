@@ -26,7 +26,7 @@ from .dbus import WindowCalls, normal_windows, selector_for
 from .ext import EXT, load_extensions
 from .groups import load_groups
 from .i18n import tr
-from .layouts import compute_rects
+from .layouts import compute_rects, resolve_layout
 from .lsp import WinLsp
 from .prompt import SUBCOMMANDS, load_history, prompt_execute, suggest
 from .screen import _DEFAULT_SCREEN, default_screen, load_config
@@ -115,6 +115,15 @@ class CmdLine:
             items.append({"name": name, "expr": expr, "n": len(rects), "rects": [list(r) for r in rects]})
         return {"layouts": items, "area": list(area)}
 
+    def layout_expr(self, expr):
+        """打たれた型の名前・式を、基準のモニタの作業領域に当てはめる。読めない式は {"error"}。"""
+        cfg = load_config()
+        try:
+            rects = compute_rects(resolve_layout(cfg, expr), default_screen().work_area(cfg), cfg["gap"])
+        except WinError as e:
+            return {"error": str(e)}
+        return {"name": expr, "expr": resolve_layout(cfg, expr), "n": len(rects), "rects": [list(r) for r in rects]}
+
     def sets(self):
         return {"items": [{"name": n, "desc": set_summary(c)} for n, c in load_sets().items()]}
 
@@ -162,6 +171,8 @@ class CmdLine:
             return self.complete(req.get("line", ""))
         if op == "run":
             return self.run(req.get("line", ""))
+        if op == "layout_expr":
+            return self.layout_expr(req.get("expr", ""))
         if op == "history":
             return {"lines": load_history()}
         if op in ("slots", "windows", "layouts", "sets", "commands", "groups", "apps", "save_preview", "group_members"):
