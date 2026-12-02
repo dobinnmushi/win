@@ -1,0 +1,68 @@
+# win のウィンドウ操作モードの、標準のキー割り当て（Vimium 風）。
+# 自分の割り当ては ~/.config/win/keys に書く（これに足される。モードに入るたびに読み直すので、再ログインは要らない）。
+# 書き方は extension/win-mode@local/keys.js の先頭を参照。
+
+# 移る（数字は回数。3j は下へ 3 つ）
+map h focus left
+map j focus down
+map k focus up
+map l focus right
+map w focus next
+map b focus prev
+map <Tab> focus last
+
+# 番号の窓へ（3G は 3 番の窓、G だけなら最後、gg なら最初）
+map gg go first
+map G go last
+
+# 決める・戻る
+map <CR> exit
+map <Esc> cancel
+
+# 操作（d のあとに移動: dj で下の窓を閉じる。dd で今の窓を閉じる）
+map d operator close
+
+# 窓の状態（m 最小化・M 最大化。最小化した窓は、/ の一覧や :unmin で戻せる）
+map m win min
+map M win! max         # win! は、実行して成功したらモードを抜ける（win max と同じ命令）
+
+# 印（gm で今の窓に印 a を付け、'a でその窓へ飛ぶ）
+map gm mark set
+map ' mark jump
+
+# コマンドライン（: のあとに win の命令を打つ。Tab で補完）
+map : cmdline
+
+# win の命令（右側は `win ...` の命令。選択の小窓を開く命令でも、実行のあいだはモードを外して、終わると戻る）
+map t win layout        # 型で分割配置
+map o win here          # 選んだ窓を、今の窓と同じ位置に重ねる
+map r win run           # 登録したコマンドを一覧から実行
+map s win set           # 保存した窓の並び（セット）を適用
+map / win pick          # 窓を名前で絞り込んで選ぶ
+map H win send prev     # 窓を前のモニタへ送る
+map L win send next     # 窓を次のモニタへ送る
+
+# 重なった窓（スタック）・グループ（2] で 2 層先。loop は回数ぶん繰り返す）
+map ] loop stack next
+map [ loop stack prev
+map } loop group next
+map { loop group prev
+
+# デスクトップ（gt で次、gT で前、3gt でデスクトップ 3。切り替えたらモードを抜ける）
+map gt desktop next
+map gT desktop prev
+
+# 登録（入力欄を、命令を入れた形で開く。続けて名前などを打って Enter）
+map S win save              # いまの窓の並びを、セットとして保存（保存される中身を見せ、名前を打つ）
+map gn win group new        # グループを作る（前面の窓が入る）
+map ga win group add        # グループに窓を足す（グループを選び、窓に Tab で印を付けて Enter）
+map gd win group remove     # 選んでいる窓のグループから、窓を外す
+map gD win group delete     # グループを消す（窓は閉じない）
+map gG win group select     # グループを選んで表示
+map gl win stack list       # いまの重なりの層を一覧から選ぶ
+
+# キー一覧
+map ? help
+
+# 直前の操作を元に戻す（3u で 3 回）
+map u undo

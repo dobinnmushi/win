@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.win-mode" path="/org/gnome/shell/extensions/win-mode/">
+    <key name="open-cmdline" type="as">
+      <default>["&lt;Super&gt;i"]</default>
+      <summary>win mode に入って、コマンドラインを直接開く</summary>
+    </key>
+    <key name="nav-next" type="as">
+      <default>["&lt;Super&gt;j"]</default>
+      <summary>次の窓へ（win nav next と同じ）</summary>
+    </key>
+    <key name="nav-prev" type="as">
+      <default>["&lt;Super&gt;k"]</default>
+      <summary>前の窓へ（win nav prev と同じ）</summary>
+    </key>
+  </schema>
+</schemalist>

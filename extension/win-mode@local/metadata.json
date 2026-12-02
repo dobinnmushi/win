@@ -1,0 +1,8 @@
+{
+  "uuid": "win-mode@local",
+  "name": "win mode",
+  "description": "Window mode for win: press Super to see and operate windows by keys.",
+  "url": "https://github.com/dobinnmushi/win",
+  "settings-schema": "org.gnome.shell.extensions.win-mode",
+  "shell-version": ["50"]
+}

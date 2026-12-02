@@ -1,0 +1,41 @@
+.winmode-backdrop { background-color: rgba(12, 14, 20, 0.8); }
+.winmode-dim { background-color: rgba(0, 0, 0, 0.18); }
+.winmode-frame { border: 3px solid #78aeed; border-radius: 10px; }
+.winmode-badge {
+    background-color: #78aeed; color: #0b1020; font-weight: bold; font-size: 15px;
+    border-radius: 999px; padding: 2px 10px;
+}
+.winmode-badge-stack { background-color: #f5c211; }
+/* 画面の下の文字は、白い窓の上でも読めるよう、暗い背景の札にする */
+.winmode-hint { color: rgba(255, 255, 255, 0.75); font-size: 13px; background-color: rgba(12, 14, 20, 0.85); border-radius: 8px; padding: 4px 12px; }
+.winmode-pending { color: #ffffff; font-size: 22px; font-weight: bold; background-color: rgba(12, 14, 20, 0.9); border-radius: 8px; padding: 2px 14px; }
+.winmode-msg { color: #f5c211; font-size: 15px; background-color: rgba(12, 14, 20, 0.9); border-radius: 8px; padding: 3px 12px; }
+
+/* コマンドライン（:） */
+.winmode-cmd { background-color: rgba(28, 30, 38, 0.97); border-radius: 16px; border: 1px solid rgba(255, 255, 255, 0.12); padding: 14px 16px; spacing: 8px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); }
+.winmode-cmd-outscroll { max-height: 220px; }
+.winmode-cmd-prompt { color: #78aeed; font-size: 22px; font-weight: bold; padding-right: 10px; }
+.winmode-cmd-entry { background-color: transparent; border: none; box-shadow: none; color: #ffffff; font-size: 22px; caret-color: #ffffff; padding: 0; min-height: 34px; }
+.winmode-cmd-entry:focus { background-color: transparent; border: none; box-shadow: none; }
+.winmode-cmd-ghost { color: rgba(255, 255, 255, 0.30); font-size: 22px; }
+.winmode-cmd-scroll { padding-top: 4px; }
+.winmode-cmd-row { padding: 0 10px; border-radius: 8px; spacing: 10px; }
+.winmode-cmd-row.selected { background-color: rgba(120, 174, 237, 0.25); }
+.winmode-cmd-label { color: #ffffff; font-size: 15px; }
+.winmode-cmd-desc { color: rgba(255, 255, 255, 0.5); font-size: 13px; }
+.winmode-cmd-icon { padding-right: 2px; }
+.winmode-cmd-sig { color: rgba(255, 255, 255, 0.85); font-size: 14px; font-family: monospace; padding-top: 6px; }
+.winmode-cmd-sigdesc { color: rgba(255, 255, 255, 0.5); font-size: 12px; }
+.winmode-cmd-output { color: rgba(255, 255, 255, 0.88); font-size: 13px; font-family: monospace; padding: 8px 4px; }
+.winmode-cmd-error { color: #ff7b72; }
+
+/* 型の選択（t）で背後に出す、タイルの位置 */
+.winmode-tile { background-color: rgba(120, 174, 237, 0.10); border: 2px solid rgba(120, 174, 237, 0.55); border-radius: 8px; }
+.winmode-tile.active { background-color: rgba(245, 194, 17, 0.20); border: 3px solid #f5c211; }
+.winmode-tile-num { color: rgba(255, 255, 255, 0.9); font-size: 28px; font-weight: bold; padding: 10px 16px; }
+/* 選択部品の題（入力欄の左） */
+.winmode-pick-chip { color: #0b1020; background-color: #78aeed; font-weight: bold; font-size: 14px; border-radius: 999px; padding: 3px 12px; margin-right: 12px; }
+
+.winmode-cmd-mark { color: rgba(255, 255, 255, 0.35); font-size: 15px; padding-right: 10px; }
+.winmode-cmd-mark.on { color: #78aeed; font-weight: bold; }
