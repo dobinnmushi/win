@@ -116,7 +116,7 @@ export class Picker {
         const o = this._opts || {};
         const bang = text.startsWith('!') && !!o.extra;            // ! で始めると、extra の行だけ（アプリの起動）を出す
         const base = o.extra ? o.extra(text) : [];
-        const ranked = bang ? [] : rank(text.replace(/^!/, ''), this._items, it => `${it.label} ${it.desc || ''}`);
+        const ranked = bang ? [] : rank(text.replace(/^!/, ''), this._items, it => `${it.key || ''} ${it.label} ${it.desc || ''} ${it.search || ''}`);
         const tail = !bang && o.tail ? o.tail(text) : [];           // 一覧の下に足す行（! なしで、一致するアプリを出す）
         this._shown = [...base, ...ranked, ...tail];
         this._hl = this._shown.length ? 0 : -1;
@@ -139,6 +139,7 @@ export class Picker {
             if (this._opts && this._opts.multi)
                 row.add_child(new St.Label({text: this._marked.has(it) ? '✓' : '・', style_class: 'winmode-cmd-mark' + (this._marked.has(it) ? ' on' : ''),
                     y_align: Clutter.ActorAlign.CENTER}));
+            if (it.key) row.add_child(new St.Label({text: it.key, style_class: 'winmode-help-key', y_align: Clutter.ActorAlign.CENTER}));
             const label = new St.Label({style_class: 'winmode-cmd-label', y_align: Clutter.ActorAlign.CENTER});
             label.clutter_text.set_markup(highlightMarkup(it.label, it.extra ? [] : matchPositions(q, it.label)));
             row.add_child(label);
@@ -147,7 +148,7 @@ export class Picker {
             this._list.add_child(row);
         });
         this._scroll.visible = this._shown.length > 0;
-        this._scroll.set_height(Math.min(this._shown.length, MAX_ROWS) * ROW_HEIGHT + 8);
+        this._scroll.set_height(Math.min(this._shown.length, (this._opts && this._opts.rows) || MAX_ROWS) * ROW_HEIGHT + 8);
         if (this._hl >= 0) {
             const row = this._list.get_child_at_index(this._hl);
             if (row) ensureActorVisibleInScrollView(this._scroll, row);

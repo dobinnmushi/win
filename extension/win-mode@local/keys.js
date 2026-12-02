@@ -48,6 +48,37 @@ export function describeSeq(tokens) {
     return tokens.map(t => rev[t] || (t.startsWith('C-') ? `<${t}>` : t)).join('');
 }
 
+
+// `?` の一覧に出す、動作の日本語の説明と分類。標準の割り当ての動作だけを載せる（自分で足した動作は「自分の割り当て」に、動作の文字をそのまま出す）。
+const DOC = {
+    'focus left': ['移る', '左の窓へ'], 'focus down': ['移る', '下の窓へ'], 'focus up': ['移る', '上の窓へ'], 'focus right': ['移る', '右の窓へ'],
+    'focus next': ['移る', '次の窓へ（並びの順）'], 'focus prev': ['移る', '前の窓へ（並びの順）'], 'focus last': ['移る', '直前にいた窓へ'],
+    'go first': ['移る', '最初の窓へ（3G は 3 番の窓）'], 'go last': ['移る', '最後の窓へ'],
+    'win pick': ['移る', '窓を名前で絞り込んで選ぶ'], 'mark set': ['移る', '今の窓に印を付ける（続けて印の名前 1 文字）'], 'mark jump': ['移る', '印の窓へ飛ぶ（続けて印の名前 1 文字）'],
+    'exit': ['決める・戻る', '今の窓に決めて、モードを抜ける'], 'cancel': ['決める・戻る', '元の窓に戻して、モードを抜ける'], 'undo': ['決める・戻る', '直前の操作を元に戻す（3u で 3 回）'],
+    'operator close': ['窓の操作', '窓を閉じる（続けて移動。dj で下の窓、dd で今の窓）'], 'win min': ['窓の操作', '最小化'], 'win! max': ['窓の操作', '最大化して、モードを抜ける'],
+    'win layout': ['並べる', '型を選んで分割配置'], 'win here': ['並べる', '選んだ窓を、今の窓と同じ位置に重ねる'],
+    'win send prev': ['並べる', '前のモニタへ送る'], 'win send next': ['並べる', '次のモニタへ送る'],
+    'loop stack next': ['重なり・グループ', '重なりの次の層へ（2] で 2 層先）'], 'loop stack prev': ['重なり・グループ', '重なりの前の層へ'],
+    'loop group next': ['重なり・グループ', '次のグループへ'], 'loop group prev': ['重なり・グループ', '前のグループへ'],
+    'win stack list': ['重なり・グループ', '重なりの層を一覧から選ぶ'], 'win group select': ['重なり・グループ', 'グループを選んで表示'],
+    'win group new': ['重なり・グループ', 'グループを作る（前面の窓が入る）'], 'win group add': ['重なり・グループ', 'グループに窓を足す'],
+    'win group remove': ['重なり・グループ', '選んでいる窓を、グループから外す'], 'win group delete': ['重なり・グループ', 'グループを消す（窓は閉じない）'],
+    'win set': ['保存・実行', '保存した窓の並び（セット）を適用'], 'win save': ['保存・実行', 'いまの窓の並びを、セットとして保存'], 'win run': ['保存・実行', '登録したコマンドを一覧から実行'],
+    'desktop next': ['デスクトップ', '次のデスクトップへ（3gt で 3 番）'], 'desktop prev': ['デスクトップ', '前のデスクトップへ'],
+    'cmdline': ['その他', 'コマンドラインを開く（Tab で補完）'], 'help': ['その他', 'このキー一覧'],
+};
+const DOC_ORDER = ['移る', '決める・戻る', '窓の操作', '並べる', '重なり・グループ', '保存・実行', 'デスクトップ', 'その他', '自分の割り当て'];
+
+// 割り当ての表から、`?` の一覧の行（{keys, text, group}）を、分類の順に作る
+export function helpRows(map) {
+    const rows = [...map.values()].map(e => {
+        const d = DOC[e.action.text];
+        return {keys: describeSeq(e.seq), text: d ? d[1] : e.action.text, group: d ? d[0] : '自分の割り当て', action: e.action.text};
+    });
+    return DOC_ORDER.flatMap(g => rows.filter(r => r.group === g));
+}
+
 // 動作の文字列 → {kind, verb, args, text}
 export function parseAction(text) {
     const words = text.trim().split(/\s+/).filter(Boolean);

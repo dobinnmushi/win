@@ -13,7 +13,7 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import {buildKeymap, describeSeq, KeyEngine} from './keys.js';
+import {buildKeymap, helpRows, KeyEngine} from './keys.js';
 import {CommandLine, Helper} from './cmdline.js';
 import {Picker} from './picker.js';
 import * as Background from 'resource:///org/gnome/shell/ui/background.js';
@@ -357,10 +357,13 @@ export default class WinMode extends Extension {
         if (this._token === token) this._leave();
     }
 
-    // `?`: いまのキー割り当てを、出力欄に出す
+    // `?`: キー割り当ての一覧。分類つきで、キー・説明・動作のどれでも絞り込める
     _help() {
-        const lines = [...this._engine.map.values()].map(e => `${describeSeq(e.seq).padEnd(8)}${e.action.text}`);
-        this._cmd.open('', lines.join('\n'), false);
+        const items = helpRows(this._engine.map).map(r => ({key: r.keys, label: r.text, desc: r.group, search: r.action}));
+        this._picker.open({
+            title: 'キー', placeholder: 'キー・説明で絞り込み（例: 閉じる、gt、layout）', items,
+            rows: 14, hint: '↑↓ スクロール   文字で絞り込み   Esc 閉じる', onSelect: () => {},
+        });
     }
 
     // ---- 命令の実行 ----

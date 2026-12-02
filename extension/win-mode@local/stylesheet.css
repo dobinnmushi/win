@@ -24,6 +24,7 @@
 .winmode-cmd-row.selected { background-color: rgba(120, 174, 237, 0.25); }
 .winmode-cmd-label { color: #ffffff; font-size: 15px; }
 .winmode-cmd-desc { color: rgba(255, 255, 255, 0.5); font-size: 13px; }
+.winmode-help-key { color: #78aeed; font-family: monospace; font-size: 14px; min-width: 64px; padding-right: 10px; }
 .winmode-cmd-icon { padding-right: 2px; }
 .winmode-cmd-sig { color: rgba(255, 255, 255, 0.85); font-size: 14px; font-family: monospace; padding-top: 6px; }
 .winmode-cmd-sigdesc { color: rgba(255, 255, 255, 0.5); font-size: 12px; }
