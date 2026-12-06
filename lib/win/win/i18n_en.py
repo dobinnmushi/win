@@ -1318,4 +1318,13 @@ EN = {
     "行を選んでください（↑↓ または j k）": "Select a row first (Up/Down or j/k)",
     "この行には、その操作がありません": "This row does not have that action",
     "または: {0}": "Also: {0}",
+    "いまの並びのタイル（番号・枠・重なった窓）を JSON で出す（ウィンドウ操作モードの拡張が使う）": "Print the current tiles (number, frame, stacked windows) as JSON (used by the window-mode extension)",
+    "元に戻した操作（win undo）を、やり直す": "Redo an operation that was undone with win undo",
+    "元に戻した操作をやり直す": "Redo an undone operation",
+    "（近い命令: {0}）": " (similar commands: {0})",
+    "{0} 枚: ": "{0} windows: ",
+    "  注意: タイル {0} に起動した窓が見つからなくなりました": "  Note: the window launched for tile {0} can no longer be found",
+    "モニタが見つかりません: ({0}, {1})": "Monitor not found: ({0}, {1})",
+    "やり直しました: {0}（{1} 枚": "Redone: {0} ({1} windows",
+    "やり直せる操作がありません": "Nothing to redo",
 }

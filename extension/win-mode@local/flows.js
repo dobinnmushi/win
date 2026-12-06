@@ -59,8 +59,10 @@ export function routeNative(ext, argv) {
 
 async function windowItems(ext, {skipFocus = false} = {}) {
     const {windows} = await ext._helper.request({op: 'windows'});
+    // 同じアプリの窓を見分けられるよう、通し番号・モニタ・位置（タイルの番号と重なりの何枚目か）を添える
+    const place = w => [w.mon, w.slot ? `位置 ${w.slot}${w.layers > 1 ? `（重なり ${w.layer}/${w.layers}）` : ''}` : (w.min ? '最小化' : '')].filter(Boolean).join(' ');
     return windows.filter(w => !(skipFocus && w.focus)).map(w => ({
-        label: w.cls || w.title, desc: (w.min ? '（最小化） ' : '') + w.title, icon: appIcon(w.cls), value: w,
+        label: (w.cls || w.title) + (w.ord ? ` #${w.ord}` : ''), desc: `${place(w)}   ${w.title}`.trim(), icon: appIcon(w.cls), value: w,
     }));
 }
 

@@ -15,7 +15,7 @@ import unicodedata
 
 from .common import NameExistsError, WinError
 from .i18n import tr
-from .screen import default_screen, load_config, work_area
+from .screen import default_screen, load_config, screen_of, work_area
 from .layouts import LayoutParser, leaf_rects
 from .dbus import WindowCalls, focused, normal_windows
 from .store import SETS, load_sets, save_sets
@@ -387,6 +387,52 @@ def tile_stacks(wc, screen=None):
         taken.update(w["id"] for _, w in members)
         out.append({"index": n, "rect": top[2], "layers": sorted((w for _, w in members), key=lambda w: w["id"]),
                     "top": max(members)[1]["id"] if members else tid})
+    return out
+
+
+def extra_stacks(wc, tiles, screen=None):
+    """基準のモニタにある窓のうち、どのタイルにも入らない窓（ほかの窓と部分的に重なって並びの木から外れたもの・最大化した窓など）を、
+    位置ごとの重なりにまとめる。tile_stacks と同じ形で、番号はタイルの続き（タイルの数 + 1 から。上から下・左から右の順）。"""
+    screen = screen or default_screen()
+    mx, my, mw, mh = screen.rect
+    used = {w["id"] for t in tiles for w in t["layers"]}
+    wins = []                                                 # (重なり順, 窓, 枠)。下 → 上
+    for z, w in enumerate(normal_windows(wc)):
+        if not w.get("in_current_workspace") or w["id"] in used:
+            continue
+        d = wc.details(w["id"])
+        if d.get("minimized"):
+            continue
+        x, y, rw, rh = d["x"], d["y"], d["width"], d["height"]
+        if mx <= x + rw / 2 < mx + mw and my <= y + rh / 2 < my + mh:
+            wins.append((z, w, (x, y, rw, rh)))
+    near = lambda a, b: all(abs(p - q) <= STACK_TOL for p, q in zip(a, b))
+    groups, taken = [], set()
+    for z, w, r in sorted(wins, key=lambda t: (t[2][1], t[2][0])):
+        if w["id"] in taken:
+            continue
+        members = [(z2, w2) for z2, w2, r2 in wins if near(r2, r) and w2["id"] not in taken]
+        taken.update(w2["id"] for _, w2 in members)
+        groups.append({"rect": r, "layers": sorted((w2 for _, w2 in members), key=lambda w2: w2["id"]), "top": max(members, key=lambda m: m[0])[1]["id"]})
+    for k, g in enumerate(groups, len(tiles) + 1):
+        g["index"] = k
+    return groups
+
+
+def window_places(wc, screens):
+    """窓ごとの、置かれている場所。{窓の ID: {"mon": モニタ名, "slot": タイルの番号, "layer": 重なりの何枚目, "layers": 重なりの枚数}}。
+    最小化した窓・ほかのデスクトップの窓は、slot が None（モニタは窓の位置から）。screens は all_screens() の結果。"""
+    out = {}
+    for s in screens:
+        stacks = tile_stacks(wc, s)
+        for st in stacks + extra_stacks(wc, stacks, s):
+            ids = [w["id"] for w in st["layers"]]
+            for k, wid in enumerate(ids, 1):
+                out[wid] = {"mon": s.name, "slot": st["index"], "layer": k, "layers": len(ids)}
+    for w in normal_windows(wc):
+        if w["id"] not in out:
+            s = screen_of(screens, (w.get("x", 0), w.get("y", 0), w.get("width", 0), w.get("height", 0)))
+            out[w["id"]] = {"mon": s.name if s else None, "slot": None, "layer": 0, "layers": 0}
     return out
 
 

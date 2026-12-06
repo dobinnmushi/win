@@ -1,12 +1,30 @@
 """Window Calls の D-Bus と、窓の一覧・窓の指定（@ など）。"""
 
+import contextlib
 import json
+import os
+import time
 from gi.repository import GLib
 from gi.repository import Gio
 
 from .common import NVPROMPT_APP_ID, PROMPT_APP_ID, TILEPICK_APP_ID, TILE_APP_ID, WC_IFACE, WC_NAME, WC_PATH, WinError
 from .i18n import tr
 from .screen import display_state, load_config, logical_rect
+
+
+MINIMIZE_MARK = os.path.join(os.path.dirname(os.environ.get("WIN_UNDO") or os.path.join(
+    os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")), "win", "undo.json")), "minimize-by-win")
+
+
+def mark_minimize(wid):
+    """「win が最小化した」印を残す。拡張 win-mode は、Super+h などの最小化（win を通らないもの）だけを元に戻せるよう記録するので、
+    win 自身の最小化（記録は win が行う）と見分けるために使う。"""
+    try:
+        os.makedirs(os.path.dirname(MINIMIZE_MARK), exist_ok=True)
+        with open(MINIMIZE_MARK, "w", encoding="utf-8") as f:
+            f.write(f"{wid} {time.time():.3f}")
+    except OSError:
+        pass
 
 
 class WindowCalls:
@@ -26,10 +44,31 @@ class WindowCalls:
             raise WinError(tr("Window Calls の {0} が失敗しました（拡張が無効かもしれません）: {1}").format(method, e.message))
 
     def list(self):
-        return json.loads(self.call("List")[0])
+        memo = getattr(self, "_memo", None)
+        if memo is not None and "list" in memo:
+            return memo["list"]
+        out = json.loads(self.call("List")[0])
+        if memo is not None:
+            memo["list"] = out
+        return out
 
     def details(self, wid):
-        return json.loads(self.call("Details", "u", wid)[0])
+        memo = getattr(self, "_memo", None)
+        if memo is not None and wid in memo:
+            return memo[wid]
+        out = json.loads(self.call("Details", "u", wid)[0])
+        if memo is not None:
+            memo[wid] = out
+        return out
+
+    @contextlib.contextmanager
+    def snapshot(self):
+        """この中では、窓の一覧と詳細を 1 回ずつしか尋ねない（読むだけの処理を、D-Bus の往復を減らして速くする。窓を動かす処理には使わない）。"""
+        self._memo = {}
+        try:
+            yield
+        finally:
+            self._memo = None
 
     def rect(self, wid):
         r = json.loads(self.call("GetFrameRect", "u", wid)[0])
@@ -39,6 +78,8 @@ class WindowCalls:
         self.call("MoveResize", "uiiuu", wid, x, y, w, h)
 
     def simple(self, method, wid):
+        if method == "Minimize":
+            mark_minimize(wid)
         self.call(method, "u", wid)
 
 

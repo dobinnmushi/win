@@ -182,6 +182,7 @@ SIGNATURES = {
                    ("flag", "--prune", tr("apply: ファイルにない win-* の項目を消す"))], tr("ショートカットの宣言的な設定（export・apply）")),
     "send": ([("pos", tr("送り先"), tr("next（既定）・prev・primary・モニタの接続名"), True), WIN_OPT], tr("前面の窓を、別のモニタへ送る（位置と大きさの割合を保つ）")),
     "undo": ([("pos", tr("対象"), tr("list で記録の一覧。省くと直前の操作を戻す"), True)], tr("直前の操作（layout・place・here・group・set・send）を元に戻す")),
+    "redo": ([], tr("元に戻した操作（win undo）を、やり直す")),
     "stats": ([("pos", tr("対象"), tr("日数（既定 30）・on・off・reset・path"), True)], tr("使用の集計。on・off で記録を入れ・切り、reset で消す")),
     "group": ([("pos", tr("動作"), tr("list（既定）・new・define・add・remove・delete・next・prev・show・select・place・from-stack"), True),
                ("rep", tr("引数"), tr("名前・窓の指定・タイルの番号（動作による）。名前を省くと、前面の窓の属するグループ"), True), MON_OPT],

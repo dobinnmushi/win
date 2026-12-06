@@ -4,8 +4,10 @@
   {"op": "complete", "line": "入力中の行"}  → {"start": 最後の語の始まり, "cands": [{"ins", "label", "desc", "wid"?}], "sig": 書式 | null}
   {"op": "run", "line": "実行する行"}       → {"kind": "done" | "show" | "error", "text": 出力か理由}
   {"op": "history"}                         → {"lines": [履歴（古い順）]}
-  {"op": "slots"}                           → win slots と同じ（いまの並びのタイル）。Python を起こさずに取れる
-  {"op": "windows"}                         → {"windows": [{"id", "sel", "cls", "title", "focus", "min"}]}（前面に近い順）
+  {"op": "slots"}                           → いまの並び {"tiles", "extras", "focus", "base": {"name", "rect"}}（tiles は win slots と同じ。extras は、どのタイルにも入らない窓の重なり）
+  {"op": "monitors"}                        → {"monitors": [{"name", "rect", "primary"}]}（左から右の順）
+  {"op": "monitor", "x": 左上の x, "y": 左上の y} → 以後の依頼の基準のモニタを固定する（x を省くと、前面の窓のいるモニタに従う）。答えは monitors と同じ
+  {"op": "windows"}                         → {"windows": [{"id", "sel", "cls", "title", "focus", "min", "mon", "slot", "layer", "layers", "ord"}]}（前面に近い順）
   {"op": "layouts"}                         → {"layouts": [{"name", "expr", "n", "rects": [[x, y, w, h]…]}]}（基準のモニタの作業領域に当てはめた、タイルの位置）
   {"op": "save_preview"} / {"op": "group_members"} → セット保存の中身 / グループごとのメンバー
   {"op": "apps"}                            → {"apps": [{"name", "desc", "icon", "cmd"}]}（起動できるアプリ）
@@ -20,7 +22,7 @@ import re
 import shlex
 import sys
 
-from .appstate import tile_stacks
+from .appstate import extra_stacks, tile_stacks, window_places
 from .common import WinError
 from .dbus import WindowCalls, normal_windows, selector_for
 from .ext import EXT, load_extensions
@@ -29,7 +31,7 @@ from .i18n import tr
 from .layouts import compute_rects, resolve_layout
 from .lsp import WinLsp
 from .prompt import SUBCOMMANDS, load_history, prompt_execute, suggest
-from .screen import _DEFAULT_SCREEN, default_screen, load_config
+from .screen import _DEFAULT_SCREEN, all_screens, default_screen, load_config, screen_at, use_screen
 from .sets import set_summary
 from .tilepick import app_commandline, list_apps
 from .store import describe_command, load_commands, load_sets, signature_parts
@@ -41,6 +43,7 @@ class CmdLine:
         self.lsp = WinLsp()                       # 候補の材料（型・登録コマンド・セット・拡張の命令）を持つ
         self.wc = WindowCalls()
         self.win_ids = {}                         # 候補の挿入文字列 → 窓の ID（窓を指す候補の、画面でのプレビューに使う）
+        self.monitor = None                       # 拡張が固定した基準のモニタの左上 (x, y)。None なら、前面の窓のいるモニタ
 
     def refresh_windows(self):
         try:
@@ -89,18 +92,36 @@ class CmdLine:
     # ---- 窓の並び・一覧 ----
 
     def slots(self):
-        tiles = [{"index": st["index"], "rect": list(st["rect"]), "layers": [w["id"] for w in st["layers"]], "top": st["top"]}
-                 for st in tile_stacks(self.wc)]
-        focus = next((w["id"] for w in normal_windows(self.wc) if w.get("focus")), None)
-        return {"tiles": tiles, "focus": focus}
+        with self.wc.snapshot():
+            screen = default_screen()
+            stacks = tile_stacks(self.wc, screen)
+            extras = extra_stacks(self.wc, stacks, screen)
+            focus = next((w["id"] for w in normal_windows(self.wc) if w.get("focus")), None)
+        pack = lambda sts: [{"index": st["index"], "rect": list(st["rect"]), "layers": [w["id"] for w in st["layers"]], "top": st["top"]} for st in sts]
+        return {"tiles": pack(stacks), "extras": pack(extras), "focus": focus, "base": {"name": screen.name, "rect": list(screen.rect)}}
+
+    def monitors(self):
+        return {"monitors": [{"name": s.name, "rect": list(s.rect), "primary": s.primary} for s in all_screens()]}
+
+    def set_monitor(self, x, y):
+        self.monitor = None if x is None else (x, y)
+        return self.monitors()
 
     def windows(self):
-        ws = normal_windows(self.wc)
-        out = []
-        for w in reversed(ws):
-            d = self.wc.details(w["id"])
-            out.append({"id": w["id"], "sel": selector_for(w, ws), "cls": w.get("wm_class") or "", "title": (w.get("title") or "")[:80],
-                        "focus": bool(w.get("focus")), "min": bool(d.get("minimized"))})
+        with self.wc.snapshot():
+            ws = normal_windows(self.wc)
+            places = window_places(self.wc, all_screens())
+            ords = {}
+            for w in sorted(ws, key=lambda w: w["id"]):                    # 同じクラスの窓の通し番号（ID の昇順。窓が閉じない限り変わらない）
+                ords[w["id"]] = sum(1 for x in ws if x.get("wm_class") == w.get("wm_class") and x["id"] <= w["id"])
+            same = {c: sum(1 for x in ws if x.get("wm_class") == c) for c in {w.get("wm_class") for w in ws}}
+            out = []
+            for w in reversed(ws):
+                d = self.wc.details(w["id"])
+                pl = places.get(w["id"], {})
+                out.append({"id": w["id"], "sel": selector_for(w, ws), "cls": w.get("wm_class") or "", "title": (w.get("title") or "")[:80],
+                            "focus": bool(w.get("focus")), "min": bool(d.get("minimized")), "mon": pl.get("mon"), "slot": pl.get("slot"),
+                            "layer": pl.get("layer", 0), "layers": pl.get("layers", 0), "ord": ords[w["id"]] if same[w.get("wm_class")] > 1 else 0})
         return {"windows": out}
 
     def layouts(self):
@@ -166,7 +187,14 @@ class CmdLine:
 
     def handle(self, req):
         _DEFAULT_SCREEN[0] = None                 # 基準のモニタは、依頼ごとに決め直す（常駐なので、前の依頼のものを引きずらない）
+        if self.monitor is not None:              # 拡張が固定していれば、それ（型の配置・保存・セットの適用も、そのモニタを基準にする）
+            try:
+                use_screen(screen_at(*self.monitor))
+            except WinError:
+                self.monitor = None
         op = req.get("op")
+        if op == "monitor":
+            return self.set_monitor(req.get("x"), req.get("y"))
         if op == "complete":
             return self.complete(req.get("line", ""))
         if op == "run":
@@ -175,7 +203,7 @@ class CmdLine:
             return self.layout_expr(req.get("expr", ""))
         if op == "history":
             return {"lines": load_history()}
-        if op in ("slots", "windows", "layouts", "sets", "commands", "groups", "apps", "save_preview", "group_members"):
+        if op in ("slots", "monitors", "windows", "layouts", "sets", "commands", "groups", "apps", "save_preview", "group_members"):
             return getattr(self, op)()
         return {"error": f"知らない依頼です: {op}"}
 

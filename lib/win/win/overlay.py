@@ -511,10 +511,16 @@ def cmd_state(args):
     wc = WindowCalls()
     method = {"max": "Maximize", "unmax": "Unmaximize", "min": "Minimize", "unmin": "Unminimize",
               "above": "MakeAbove", "unabove": "UnmakeAbove"}[args.action]
-    for w in targets(wc, args.window):
+    wins = targets(wc, args.window)
+    ent = begin(wc, args.action) if args.action in ("max", "unmax", "min", "unmin") else None      # 動かす前の状態（win undo で戻す）
+    if ent:
+        ent.add(wc, wins)
+    for w in wins:
         wc.simple(method, w["id"])
         if args.action == "max":                        # 最大化した窓が、ほかの窓の後ろに隠れたままにならないよう、前面に出す
             wc.simple("Activate", w["id"])
+    if ent:
+        ent.commit()
     return 0
 
 

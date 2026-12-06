@@ -10,32 +10,50 @@ from .layouts import LayoutParser, leaf_rects
 from .dbus import WindowCalls, find_windows, is_multi, normal_windows, targets
 from .screen import Screen, display_state, logical_rect
 from .placement import place_settled
-from .undo import begin, entries, undo_last
+from .undo import begin, entries, redo_last, undo_last
 from .placement import describe, launch, parse_window_spec
 from .store import launch_for_class
 from .desktop import desktops, switch_desktop, switch_relative
 
 
 def cmd_slots(args):
-    """いまの並びのタイル（番号・枠・重なった窓）を JSON で出す（ウィンドウ操作モードの拡張が使う）。"""
-    from .appstate import tile_stacks
-    wc = WindowCalls()
-    tiles = [{"index": st["index"], "rect": list(st["rect"]), "layers": [w["id"] for w in st["layers"]], "top": st["top"]}
-             for st in tile_stacks(wc)]
-    focus = next((w["id"] for w in normal_windows(wc) if w.get("focus")), None)
-    print(json.dumps({"tiles": tiles, "focus": focus}, ensure_ascii=False))
+    """いまの並びのタイル（番号・枠・重なった窓）を JSON で出す（ウィンドウ操作モードの拡張が使う。補助プロセスの slots と同じ形）。"""
+    from .cmdline import CmdLine        # 逆向きの依存: 循環インポートを避けて、使うときに読み込む
+    print(json.dumps(CmdLine().slots(), ensure_ascii=False))
     return 0
 
 
+def place_text(pl):
+    """窓の置かれている場所の短い表記。例: `2`（タイル 2）・`2 (1/3)`（タイル 2 に重なった 3 枚の 1 枚目）・`-`（並びにない）。"""
+    if not pl or not pl.get("slot"):
+        return "-"
+    return str(pl["slot"]) + (f" ({pl['layer']}/{pl['layers']})" if pl["layers"] > 1 else "")
+
+
 def cmd_list(args):
+    from .appstate import window_places        # 逆向きの依存: 循環インポートを避けて、使うときに読み込む
+    from .screen import all_screens
     wc = WindowCalls()
     rows = []
-    for w in (wc.list() if args.all else normal_windows(wc)):
-        d = wc.details(w["id"])
-        flags = ("*" if w.get("focus") else "") + ("m" if d.get("minimized") else "")
-        rows.append((str(w["id"]), (w.get("wm_class") or "")[:24], (w.get("title") or "")[:36],
-                     str(w.get("workspace")), str(d["x"]), str(d["y"]), str(d["width"]), str(d["height"]), flags))
-    head = ("ID", "CLASS", "TITLE", "WS", "X", "Y", "W", "H", "")
+    with wc.snapshot():
+        allw = wc.list()
+        normals = [w for w in allw if w.get("window_type") == 0 and w in normal_windows(wc)]
+        try:
+            places = window_places(wc, all_screens())
+        except WinError:
+            places = {}
+        front = {w["id"]: k for k, w in enumerate(reversed(normals), 1)}            # 前面から何枚目か
+        for w in (allw if args.all else normals):
+            d = wc.details(w["id"])
+            cls = w.get("wm_class") or ""
+            same = [x for x in normals if (x.get("wm_class") or "") == cls]
+            if len(same) > 1 and w in same:                                      # 同じアプリの窓が複数: ID の昇順の通し番号を付けて、区別できるようにする
+                cls += f" #{sorted(x['id'] for x in same).index(w['id']) + 1}"
+            pl = places.get(w["id"])
+            flags = ("*" if w.get("focus") else "") + ("m" if d.get("minimized") else "")
+            rows.append((str(w["id"]), cls[:30], (w.get("title") or "")[:60], (pl or {}).get("mon") or "-", place_text(pl), str(front.get(w["id"], "-")),
+                         str(w.get("workspace")), str(d["x"]), str(d["y"]), str(d["width"]), str(d["height"]), flags))
+    head = ("ID", "CLASS", "TITLE", "MON", "SLOT", "Z", "WS", "X", "Y", "W", "H", "")
     widths = [max(len(r[k]) for r in rows + [head]) for k in range(len(head))]
     for r in [head] + rows:
         print("  ".join(c.ljust(widths[k]) for k, c in enumerate(r)).rstrip())
@@ -223,8 +241,15 @@ def cmd_send(args):
     return 0
 
 
+def cmd_redo(args):
+    """元に戻した操作（win undo）を、やり直す。"""
+    what, n, gone = redo_last(WindowCalls())
+    print(tr("やり直しました: {0}（{1} 枚").format(what, n) + (tr("、閉じていた {0} 枚は戻せません").format(gone) if gone else "") + "）")
+    return 0
+
+
 def cmd_undo(args):
-    """直前の操作（layout・place・here・group・set・send）を元に戻す。win undo list で記録の一覧。"""
+    """直前の操作（layout・place・here・group・set・send・min・max など）を元に戻す。win undo list で記録の一覧。"""
     wc = WindowCalls()
     if args.what == "list":
         rows = entries()

@@ -16,6 +16,7 @@ from .placement import place_settled
 
 UNDO_FILE = os.environ.get("WIN_UNDO") or os.path.join(
     os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")), "win", "undo.json")
+REDO_FILE = UNDO_FILE[:-5] + "-redo.json" if UNDO_FILE.endswith(".json") else UNDO_FILE + ".redo"       # 元に戻した操作（win redo でやり直す）
 KEEP = 10
 
 
@@ -42,30 +43,42 @@ class Entry:
         if not self.wins:
             return
         data = _read()
-        data.append({"t": int(time.time()), "what": self.what, "windows": list(self.wins.values()),
-                     "z": [i for i in self._order if i in self.wins], "focus": self._focus})
+        data.append(self.record())
         _write(data[-KEEP:])
+        _write(None, REDO_FILE)                                        # 新しい操作をしたら、やり直しの記録は捨てる（vim と同じ）
+
+    def record(self):
+        return {"t": int(time.time()), "what": self.what, "windows": list(self.wins.values()),
+                "z": [i for i in self._order if i in self.wins], "focus": self._focus}
 
 
 def begin(wc, what):
     return Entry(wc, what)
 
 
-def _read():
+def _read(path=None):
     try:
-        with open(UNDO_FILE, encoding="utf-8") as f:
+        with open(path or UNDO_FILE, encoding="utf-8") as f:
             data = json.load(f)
         return data if isinstance(data, list) else []
     except (OSError, ValueError):
         return []
 
 
-def _write(data):
-    os.makedirs(os.path.dirname(UNDO_FILE), exist_ok=True)
-    tmp = UNDO_FILE + ".tmp"
+def _write(data, path=None):
+    """data を保存する。None なら、そのファイルを消す。"""
+    path = path or UNDO_FILE
+    if data is None:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False)
-    os.replace(tmp, UNDO_FILE)
+    os.replace(tmp, path)
 
 
 def entries():
@@ -80,15 +93,23 @@ def clear():
         pass
 
 
-def undo_last(wc):
-    """直前の操作を戻す。(操作の名前, 戻した窓の数, 閉じていた窓の数) を返す。記録がなければ WinError。"""
-    data = _read()
+def _swap(wc, src, dst, empty_msg):
+    """src の最後の記録を取り出して、窓を戻す。戻す直前の状態を、dst の記録に積む（undo ⇄ redo）。
+    (操作の名前, 戻した窓の数, 閉じていた窓の数) を返す。記録がなければ WinError(empty_msg)。"""
+    data = _read(src)
     if not data:
-        raise WinError(tr("元に戻せる操作がありません"))
+        raise WinError(empty_msg)
     ent = data.pop()
-    _write(data)
+    _write(data, src)
     alive = {w["id"]: w for w in normal_windows(wc)}
     todo = [w for w in ent["windows"] if w["id"] in alive]
+
+    now = Entry(wc, ent["what"])                                       # 戻す直前の状態（反対向きの記録にする）
+    now.add(wc, [w["id"] for w in todo])
+    if now.wins:
+        other = _read(dst)
+        other.append(now.record())
+        _write(other[-KEEP:], dst)
 
     def restore(w):
         wid, cur = w["id"], wc.details(w["id"])
@@ -100,7 +121,7 @@ def undo_last(wc):
             wc.call("MoveToWorkspace", "uu", wid, w["ws"])
         if w["max"]:
             wc.simple("Maximize", wid)
-        else:
+        elif not (cur.get("minimized") and w["min"]):               # 最小化のままの窓は、置き直さない
             place_settled(wc, wid, tuple(w["rect"]))
         if w["min"]:
             wc.simple("Minimize", wid)
@@ -114,3 +135,13 @@ def undo_last(wc):
     if ent.get("focus") in alive:
         wc.simple("Activate", ent["focus"])
     return ent["what"], len(todo), len(ent["windows"]) - len(todo)
+
+
+def undo_last(wc):
+    """直前の操作を戻す。(操作の名前, 戻した窓の数, 閉じていた窓の数) を返す。記録がなければ WinError。"""
+    return _swap(wc, UNDO_FILE, REDO_FILE, tr("元に戻せる操作がありません"))
+
+
+def redo_last(wc):
+    """元に戻した操作を、やり直す。戻り値は undo_last と同じ。やり直せる操作がなければ WinError。"""
+    return _swap(wc, REDO_FILE, UNDO_FILE, tr("やり直せる操作がありません"))

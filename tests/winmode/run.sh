@@ -27,7 +27,7 @@ W=$(realpath "$1"); HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$HERE/../.."
 mkdir -p "$W/data/gnome-shell/extensions"
 if [ -n "${WINMODE_TEST_USERKEYS:-}" ]; then mkdir -p "$XDG_CONFIG_HOME/win"; printf "%s\n" "$WINMODE_TEST_USERKEYS" > "$XDG_CONFIG_HOME/win/keys"; fi      # 利用者のキー設定（~/.config/win/keys）の試験
 W=$(realpath "$1"); HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$HERE/../.." && pwd)
-for e in "$ROOT/extension/win-mode@local" "$HERE/winmode-test@local" "$HOME/.local/share/gnome-shell/extensions/window-calls@domandoman.xyz"; do
+for e in "$ROOT/extension/win-mode@local" "$ROOT/extension/win-helper@local" "$HERE/winmode-test@local" "$HOME/.local/share/gnome-shell/extensions/window-calls@domandoman.xyz"; do
     ln -sfn "$e" "$W/data/gnome-shell/extensions/$(basename "$e")"
 done
 rm -f "$W/out.txt" "$W/shot.png"; : > "$W/out.txt"
@@ -36,7 +36,7 @@ export WINMODE_TEST_OUT=$W/out.txt WINMODE_TEST_SHOT=$W/shot.png
 mkdir -p "$XDG_CONFIG_HOME/glib-2.0/settings"
 cat > "$XDG_CONFIG_HOME/glib-2.0/settings/keyfile" <<KEYS
 [org/gnome/shell]
-enabled-extensions=['window-calls@domandoman.xyz', 'win-mode@local', 'winmode-test@local']
+enabled-extensions=['window-calls@domandoman.xyz', 'win-helper@local', 'win-mode@local', 'winmode-test@local']
 KEYS
 # モニタの数（WINMODE_TEST_MONITORS。既定 1）。並べると、2 枚目は x=1600 から
 MONS=; for _ in $(seq 1 ${WINMODE_TEST_MONITORS:-1}); do MONS="$MONS --virtual-monitor 1600x900"; done
@@ -51,13 +51,15 @@ for i in $(seq 1 $N); do
     WAYLAND_DISPLAY=wayland-winmode GDK_BACKEND=wayland gnome-text-editor --new-window >/dev/null 2>&1 & PIDS="$PIDS $!"
     sleep 1.5
 done
-# 窓を並べ直す（Window Calls の D-Bus で動かす）。stack: 全部同じ位置（重なり）／ grid: 2×2
+# 窓を並べ直す（Window Calls の D-Bus で動かす）。stack: 全部同じ位置（重なり）／ grid: 2×2 ／ overlap: 部分的に重なる
 mv() { gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell/Extensions/Windows \
         --method org.gnome.Shell.Extensions.Windows.$1 $2 $3 $4 >/dev/null 2>&1; }
 sleep 1
 k=0
 for id in $(win list | awk 'NR>1 {print $1}'); do
-    if [ "${WINMODE_TEST_SCENE:-stack}" = grid ]; then
+    if [ "${WINMODE_TEST_SCENE:-stack}" = overlap ]; then       # 部分的に重なる（並べ直して見せる表示の試験）
+        mv Move $id $(( ${WINMODE_TEST_XOFF:-0} + 80 + k * 260 )) $(( 100 + k * 70 )); mv Resize $id 700 450
+    elif [ "${WINMODE_TEST_SCENE:-stack}" = grid ]; then
         mv Move $id $(( ${WINMODE_TEST_XOFF:-0} + (k % 2) * 800 )) $(( 40 + (k / 2) * 430 )); mv Resize $id 780 400
     else
         mv Move $id 300 150; mv Resize $id 700 450
@@ -65,5 +67,9 @@ for id in $(win list | awk 'NR>1 {print $1}'); do
     k=$((k + 1))
 done
 win slots > "$W/slots.json" 2>&1
+# WINMODE_TEST_CMD: 窓を並べたあとに、この命令を実行して、出力と実行後の窓の一覧を $W/cmd.txt に残す（起動した窓の配置などの試験）
+if [ -n "${WINMODE_TEST_CMD:-}" ]; then
+    { echo "\$ $WINMODE_TEST_CMD"; ( export WAYLAND_DISPLAY=wayland-winmode GDK_BACKEND=wayland; time eval "$WINMODE_TEST_CMD" ) 2>&1; sleep 2; win list; } > "$W/cmd.txt" 2>&1
+fi
 sleep ${WINMODE_TEST_WAIT:-14}
 kill $PIDS $SP 2>/dev/null; wait $SP 2>/dev/null

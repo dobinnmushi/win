@@ -43,8 +43,8 @@ map H win send prev     # 窓を前のモニタへ送る
 map L win send next     # 窓を次のモニタへ送る
 
 # 重なった窓（スタック）・グループ（2] で 2 層先。loop は回数ぶん繰り返す）
-map ] loop stack next
-map [ loop stack prev
+map ] stack next        # 重なりの中の層を移す（Python を呼ばず、その場で切り替わる）
+map [ stack prev
 map } loop group next
 map { loop group prev
 
@@ -64,5 +64,9 @@ map gl win stack list       # いまの重なりの層を一覧から選ぶ
 # キー一覧
 map ? help
 
-# 直前の操作を元に戻す（3u で 3 回）
+# 直前の操作を元に戻す（3u で 3 回）・元に戻したものをやり直す（Ctrl+r）
 map u undo
+map <C-r> redo
+
+# 窓の操作の対象にするモニタを切り替える（モニタが複数あるとき。画面の上に、いま対象のモニタが出る）
+map <Space> monitor next

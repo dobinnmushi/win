@@ -82,17 +82,22 @@ t('win の命令・loop・desktop・help の割り当て', () => {
     const {eng} = mk();
     assert.equal(one(eng, ['t']).action.text, 'win layout');
     assert.deepEqual(one(eng, ['H']).action.args, ['send', 'prev']);
-    const r = one(eng, ['3', ']']); assert.equal(r.action.verb, 'loop'); assert.deepEqual(r.action.args, ['stack', 'next']); assert.equal(r.count, 3);
+    const r = one(eng, ['3', ']']); assert.equal(r.action.verb, 'stack'); assert.deepEqual(r.action.args, ['next']); assert.equal(r.count, 3);       // ] は Python を介さない動作
     const d = one(eng, ['3', 'g', 't']); assert.equal(d.action.verb, 'desktop'); assert.equal(d.count, 3);
     assert.equal(one(eng, ['g', 'T']).action.args[0], 'prev');
     assert.equal(one(eng, ['?']).action.verb, 'help');
     assert.equal(one(eng, ['d', ']']).type, 'none');          // 操作のあとに続けられるのは、移動だけ
 });
+t('C-r でやり直し・Space でモニタ切り替え', () => {
+    const {eng} = mk();
+    assert.equal(one(eng, ['C-r']).action.verb, 'redo');
+    const m = one(eng, ['space']); assert.equal(m.action.verb, 'monitor'); assert.deepEqual(m.action.args, ['next']);
+});
 t('m 最小化・M 最大化・登録の入口', () => {
     const {eng} = mk();
     assert.equal(one(eng, ['m']).action.text, 'win min');
-    assert.equal(one(eng, ['M']).action.text, 'win max');
-    const s = one(eng, ['S']); assert.equal(s.action.verb, 'cmdline'); assert.deepEqual(s.action.args, ['save']);
+    assert.equal(one(eng, ['M']).action.text, 'win! max');
+    const s = one(eng, ['S']); assert.equal(s.action.verb, 'win'); assert.deepEqual(s.action.args, ['save']);
     assert.deepEqual(one(eng, ['g', 'n']).action.args, ['group', 'new']);
     assert.equal(one(eng, ['g', 'l']).action.text, 'win stack list');
     assert.equal(one(eng, ['g', 'g']).action.text, 'go first');            // g で始まる割り当てが増えても、gg は変わらない

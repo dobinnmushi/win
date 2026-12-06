@@ -10,7 +10,7 @@ from .desktop import flash_focus
 from .screen import load_config, resolve_monitor
 from .store import MONITOR_HELP
 from .placement import cmd_layout
-from .simple import cmd_slots, cmd_focus, cmd_layouts, cmd_list, cmd_desktop, cmd_stats, cmd_send, cmd_undo, cmd_shortcuts
+from .simple import cmd_slots, cmd_focus, cmd_layouts, cmd_list, cmd_desktop, cmd_stats, cmd_send, cmd_undo, cmd_redo, cmd_shortcuts
 from .usage import record
 from .nav import cmd_nav
 from .sets import cmd_run, cmd_set
@@ -187,6 +187,9 @@ def build_parser():
     p = sub.add_parser("undo", help=tr("直前の操作（layout・place・here・group・set・send）を元に戻す（list で記録の一覧）"))
     p.add_argument("what", nargs="?", default="", help=tr("list で、元に戻せる記録の一覧"))
     p.set_defaults(fn=cmd_undo)
+
+    p = sub.add_parser("redo", help=tr("元に戻した操作（win undo）を、やり直す"))
+    p.set_defaults(fn=cmd_redo)
 
     p = sub.add_parser("stats", help=tr("使用の集計（直近の日数）。on・off で記録を入れ・切り、reset で消す"))
     p.add_argument("what", nargs="?", default="30", help=tr("日数（既定 30）・on・off・reset・path"))

@@ -21,6 +21,15 @@ const IFACE = `<node>
       <arg type="i" direction="in" name="delta"/>
       <arg type="b" direction="out"/>
     </method>
+    <method name="Pin">
+      <arg type="u" direction="in" name="winid"/>
+      <arg type="i" direction="in" name="x"/>
+      <arg type="i" direction="in" name="y"/>
+      <arg type="i" direction="in" name="width"/>
+      <arg type="i" direction="in" name="height"/>
+      <arg type="u" direction="in" name="duration"/>
+      <arg type="b" direction="out"/>
+    </method>
     <method name="Flash">
       <arg type="s" direction="in" name="color"/>
       <arg type="i" direction="in" name="width"/>
@@ -40,6 +49,8 @@ export default class WinHelper extends Extension {
     }
 
     disable() {
+        for (const p of [...(this._pins?.values() ?? [])])
+            this._unpin(p);
         if (this._flashTimer) {
             GLib.source_remove(this._flashTimer);
             this._flashTimer = 0;
@@ -72,6 +83,76 @@ export default class WinHelper extends Extension {
     // いまのデスクトップから delta 個ずれたデスクトップへ切り替える（端で一巡はしない）。なければ false。
     SwitchRelative(delta) {
         return this.Switch(global.workspace_manager.get_active_workspace_index() + delta);
+    }
+
+    // 窓 winid を (x, y, width, height) に置き、窓が出きって落ち着くまで、動かされるたびに置き直す（最長 duration ミリ秒）。
+    // 起動直後の窓は、Mutter が最初の表示のときに自分で置き直したり、アプリが保存した大きさに戻したりする。外から時間を空けて見に行くより、
+    // Shell の中で窓の動きの信号を受けて、その場で置き直すほうが、取りこぼさない。
+    //   終わる条件: 位置が合い、大きさが要求以上（最小サイズで縮まらないだけ）の状態が 1.2 秒続いた・利用者が窓をつかんで動かした・
+    //   最大化・全画面にされた・窓が閉じた・時間切れ・置き直しが 60 回を超えた（最小サイズなどで合わせられない窓で、延々と争わないため）。
+    Pin(winid, x, y, width, height, duration) {
+        const actor = global.get_window_actors().find(a => a.meta_window.get_id() === winid);
+        if (!actor)
+            return false;
+        this._pins ??= new Map();
+        const old = this._pins.get(winid);
+        if (old)
+            this._unpin(old);
+        const win = actor.meta_window;
+        const pin = {win, rect: [x, y, width, height], tries: 0, goodSince: 0, ids: [], timer: 0, check: 0, deadline: GLib.get_monotonic_time() / 1000 + duration};
+        this._pins.set(winid, pin);
+        const poke = () => {
+            if (!pin.check)
+                pin.check = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => { pin.check = 0; this._pinCheck(winid); return GLib.SOURCE_REMOVE; });
+        };
+        pin.ids.push(win.connect('position-changed', poke), win.connect('size-changed', poke), win.connect('unmanaged', () => this._unpin(pin)),
+            win.connect('notify::maximized-horizontally', poke), win.connect('notify::fullscreen', poke));
+        pin.grabId = global.display.connect('grab-op-begin', (_d, w) => { if (w === win) this._unpin(pin); });
+        pin.timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 150, () => { this._pinCheck(winid); return this._pins?.get(winid) === pin ? GLib.SOURCE_CONTINUE : GLib.SOURCE_REMOVE; });
+        this._pinCheck(winid);
+        return true;
+    }
+
+    _pinCheck(winid) {
+        const pin = this._pins?.get(winid);
+        if (!pin)
+            return;
+        const win = pin.win, [x, y, w, h] = pin.rect;
+        const now = GLib.get_monotonic_time() / 1000;
+        if (now > pin.deadline || win.fullscreen || (win.maximized_horizontally && win.maximized_vertically)) {
+            this._unpin(pin);
+            return;
+        }
+        const r = win.get_frame_rect();
+        const ok = r.x === x && r.y === y && r.width >= w && r.height >= h;
+        if (ok) {
+            pin.goodSince ||= now;
+            if (now - pin.goodSince > 1200)
+                this._unpin(pin);
+            return;
+        }
+        pin.goodSince = 0;
+        if (++pin.tries > 60) {
+            this._unpin(pin);
+            return;
+        }
+        if (win.minimized)
+            win.unminimize();
+        win.move_resize_frame(true, x, y, w, h);
+    }
+
+    _unpin(pin) {
+        if (!this._pins)
+            return;
+        for (const [id, p] of this._pins) {
+            if (p === pin)
+                this._pins.delete(id);
+        }
+        if (pin.check) { GLib.source_remove(pin.check); pin.check = 0; }
+        if (pin.timer) { GLib.source_remove(pin.timer); pin.timer = 0; }
+        for (const id of pin.ids) { try { pin.win.disconnect(id); } catch (_e) { /* 窓がもうない */ } }
+        pin.ids = [];
+        if (pin.grabId) { global.display.disconnect(pin.grabId); pin.grabId = 0; }
     }
 
     // いま前面の窓の枠を、color（CSS の色）・width（px）の縁取りで一瞬光らせ、duration（ミリ秒）かけて消す。

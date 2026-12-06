@@ -9,6 +9,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
+import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
@@ -24,7 +25,11 @@ const LAYER_SCALE = 0.92;  // 画面全体を縮める割合（基準のモニ�
 const PEEK = 14;           // スタックの下の層を、右下へずらす量（px）
 const MAX_PEEK = 3;        // 覗かせる層の最大数（それ以上は枚数で示す）
 const CHECK_SECONDS = 2;   // 窓の並びが変わっていないか確かめる間隔（変わっていれば、前もって取り直す）
-const HINT = 'hjkl 移る  Tab 直前  3G 番号  dj 閉じる  m 最小化  M 最大化  t 配置  o 重ねる  / 検索  HL 送る  [ ] 層  : コマンド  ? 一覧  Enter 決定  Esc 戻る';
+const HINT = 'hjkl 移る  Tab 直前  3G 番号  dj 閉じる  m 最小化  M 最大化  t 配置  o 重ねる  / 検索  HL 送る  [ ] 層  Space モニタ  u 戻す  C-r やり直し  : コマンド  ? 一覧  Esc 戻る';
+const CELL_PAD = 8;        // 重なり（スタック）の枠の内側の余白（px）
+const CELL_GAP = 10;       // 重なりの中で、窓の複製どうしの間隔
+const LABEL_H = 26;        // 窓の複製の上に出す名前の札の高さ
+const SPREAD_MARGIN = {left: 40, right: 40, top: 70, bottom: 90};     // 並べ直して見せるとき、モニタの端に残す余白
 // 拡張の中の部品では扱えず、旧来の GTK の小窓を開く命令。これだけは、実行のあいだモードのキーの専有と画面を外す
 const GUI_COMMANDS = new Set(['config', 'prompt', 'place']);
 
@@ -69,6 +74,8 @@ export default class WinMode extends Extension {
         this._defaultKeys = readText(GLib.build_filenamev([this.path, 'default-keys']));
         this._cache = null;
         this._helper = new Helper();
+        // Super+h など、win を通らない最小化も、u（win undo）で戻せるよう記録する
+        this._minId = global.window_manager.connect('minimize', (_wm, actor) => this._recordMinimize(actor.meta_window));
         // 窓の並びを前もって取っておく。起動の少しあとに 1 回、以後は変わったときだけ（変化の検出は JS だけで軽い）
         this._warmId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 3, () => { this._warmId = 0; this._check(); return GLib.SOURCE_REMOVE; });
         this._checkId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, CHECK_SECONDS, () => { this._check(); return GLib.SOURCE_CONTINUE; });
@@ -77,6 +84,7 @@ export default class WinMode extends Extension {
     disable() {
         for (const id of [this._warmId, this._checkId]) if (id) GLib.source_remove(id);
         this._warmId = this._checkId = 0;
+        if (this._minId) { global.window_manager.disconnect(this._minId); this._minId = 0; }
         for (const n of ['open-cmdline', 'nav-next', 'nav-prev']) Main.wm.removeKeybinding(n);
         this._settings = null;
         global.display.disconnect(this._overlayId);
@@ -106,7 +114,7 @@ export default class WinMode extends Extension {
             parts.push(`${w.get_id()}:${r.x},${r.y},${r.width},${r.height}:${w.minimized ? 'm' : ''}${w.is_maximized() ? 'M' : ''}:${w.get_workspace()?.index()}`);
         }
         const f = global.display.focus_window;
-        return `${parts.sort().join('|')}|mon=${f ? f.get_monitor() : -1}`;
+        return `${parts.sort().join('|')}|mon=${f ? f.get_monitor() : -1}|ov=${this._monOverride ?? ''}`;
     }
 
     _fetch() {
@@ -124,6 +132,39 @@ export default class WinMode extends Extension {
         if (this._root || this._fetching) return;
         if (!this._cache || this._cache.sig !== this._sig())
             this._fetch().catch(e => console.error(`win-mode: ${e.message}`));
+    }
+
+    // ---- 最小化の記録（Super+h など、win を通らない最小化を、win undo で戻せるようにする） ----
+
+    _undoPath() {
+        return GLib.getenv('WIN_UNDO') || GLib.build_filenamev([GLib.get_user_state_dir(), 'win', 'undo.json']);
+    }
+
+    _recordMinimize(win) {
+        const id = win.get_id(), r = win.get_frame_rect();
+        const entry = {
+            t: Math.floor(Date.now() / 1000), what: 'min',
+            windows: [{id, rect: [r.x, r.y, r.width, r.height], min: false, max: win.is_maximized(), ws: win.get_workspace()?.index() ?? 0}],
+            z: [id], focus: id,
+        };
+        // win 自身の最小化（印が付く。記録は win が行う）は除く。印は最小化の直前に書かれるので、少し待ってから見る
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 200, () => {
+            const mark = readText(GLib.build_filenamev([GLib.path_get_dirname(this._undoPath()), 'minimize-by-win'])).trim().split(/\s+/);
+            if (Number(mark[0]) === id && Date.now() / 1000 - Number(mark[1]) < 3) return GLib.SOURCE_REMOVE;
+            try {
+                let data = [];
+                try { data = JSON.parse(readText(this._undoPath()) || '[]'); } catch (_e) { data = []; }
+                if (!Array.isArray(data)) data = [];
+                data.push(entry);
+                GLib.mkdir_with_parents(GLib.path_get_dirname(this._undoPath()), 0o755);
+                Gio.File.new_for_path(this._undoPath()).replace_contents(JSON.stringify(data.slice(-10)), null, false, Gio.FileCreateFlags.NONE, null);
+                const redo = this._undoPath().replace(/\.json$/, '-redo.json');
+                try { Gio.File.new_for_path(redo).delete(null); } catch (_e) { /* なければ何もしない */ }
+            } catch (e) {
+                console.error(`win-mode: 最小化の記録に失敗: ${e.message}`);
+            }
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     // ---- モードの出入り ----
@@ -159,6 +200,9 @@ export default class WinMode extends Extension {
         this._root.grab_key_focus();
         this._root.connect('key-press-event', (_a, ev) => this._onKey(ev));
 
+        this._monOverride = null;                 // 基準のモニタは、はじめは前面の窓のいるモニタ（Space で切り替える）
+        this._helper.request({op: 'monitor'}).catch(() => {});           // 補助プロセスの固定も外す（前回の持ち越しをしない）
+        this._helper.request({op: 'monitors'}).then(r => { this._monInfo = r.monitors; if (this._root) this._updateChip(); }).catch(() => {});
         this._addLabels();
         this._applyMonitor(true);
         this._cmd = new CommandLine({
@@ -213,10 +257,19 @@ export default class WinMode extends Extension {
         }
         const dim = new St.Widget({style_class: this._bgManagers.length ? 'winmode-dim' : 'winmode-backdrop', x: 0, y: 0, width, height});
         this._root.add_child(dim);
+        // 基準でないモニタを、さらに暗くする（どのモニタに効いているかを、ひと目で分かるように）
+        this._shades = Main.layoutManager.monitors.map(m => {
+            const sh = new St.Widget({style_class: 'winmode-shade', x: m.x, y: m.y, width: m.width, height: m.height, visible: false});
+            this._root.add_child(sh);
+            return sh;
+        });
     }
 
     _leave() {
         this._token = null;
+        if (this._monOverride !== null && this._monOverride !== undefined) { this._monOverride = null; this._helper?.request({op: 'monitor'}).catch(() => {}); }
+        this._shades = null;
+        this._monChip = this._emptyLabel = null;
         if (this._bgManagers) { this._bgManagers.forEach(m => m.destroy()); this._bgManagers = null; }
         if (this._msgId) { GLib.source_remove(this._msgId); this._msgId = 0; }
         if (!this._root) return;
@@ -233,18 +286,23 @@ export default class WinMode extends Extension {
         this._data = null;
     }
 
-    // 基準のモニタの位置と大きさ（前面の窓のいるモニタ。なければ主のモニタ）
+    // 基準のモニタの位置と大きさ（Space で選んだモニタ。選んでいなければ、前面の窓のいるモニタ。なければ主のモニタ）
     _monitorRect() {
-        const f = global.display.focus_window;
-        let i = f ? f.get_monitor() : -1;
+        const n = global.display.get_n_monitors();
+        let i = this._monOverride ?? -1;
+        if (i < 0 || i >= n) {
+            const f = global.display.focus_window;
+            i = f ? f.get_monitor() : -1;
+        }
         if (i < 0) i = global.display.get_primary_monitor();
         const g = global.display.get_monitor_geometry(i);
         return {x: g.x, y: g.y, width: g.width, height: g.height, index: i};
     }
 
-    // 窓の並びを出す基準のモニタ（前面の窓のいるモニタ。`win slots` と同じ）に、画面を合わせる。窓を別のモニタへ送ったあとの描き直しでも呼ぶ。
+    // 窓の並びを出す基準のモニタに、画面を合わせる。窓を別のモニタへ送ったあとの描き直しでも呼ぶ。
     //   - 窓の並び全体を、そのモニタの中心に向けて少し縮め、モニタの外は切る（左端の窓の影などが、隣のモニタにはみ出さない）
     //   - ヒントなどの文字は、そのモニタの左下に置く
+    //   - 基準でないモニタは暗くし、基準のモニタの上に「モニタ N/M 名前」の札を出す
     _applyMonitor(animate = false) {
         const mon = this._mon = this._monitorRect();
         const {width, height} = global.stage;
@@ -259,13 +317,56 @@ export default class WinMode extends Extension {
         this._hint.set_position(mon.x + 20, mon.y + mon.height - 40);
         this._msgLabel.set_position(mon.x + 20, mon.y + mon.height - 76);
         this._pendingLabel.set_position(mon.x + 20, mon.y + mon.height - 116);
+        (this._shades || []).forEach((sh, k) => { sh.visible = Main.layoutManager.monitors.length > 1 && k !== mon.index; });
+        this._updateChip();
+    }
+
+    // 左から右の順（同じなら上から下）に並べた、モニタの添字
+    _monitorOrder() {
+        const geo = i => global.display.get_monitor_geometry(i);
+        return [...Array(global.display.get_n_monitors()).keys()].sort((a, b) => geo(a).x - geo(b).x || geo(a).y - geo(b).y);
+    }
+
+    _updateChip() {
+        if (!this._monChip || !this._mon) return;
+        const order = this._monitorOrder();
+        if (order.length < 2) { this._monChip.visible = false; return; }
+        const g = global.display.get_monitor_geometry(this._mon.index);
+        const info = (this._monInfo || []).find(m => m.rect[0] === g.x && m.rect[1] === g.y);
+        this._monChip.text = `対象モニタ ${order.indexOf(this._mon.index) + 1}/${order.length}${info ? `  ${info.name}` : ''}    Space で切り替え`;
+        this._monChip.visible = true;
+        const [, w] = this._monChip.get_preferred_width(-1);
+        this._monChip.set_position(Math.round(this._mon.x + (this._mon.width - w) / 2), this._mon.y + 14);
+    }
+
+    // Space: 基準のモニタを、次（前）のモニタへ。そのモニタにある窓のうち、いちばん最近使った窓を選ぶ（窓がなければ、何も選ばない）
+    async _switchMonitor(dir) {
+        const order = this._monitorOrder();
+        if (order.length < 2) { this._notify('モニタは 1 枚だけです'); return; }
+        const token = this._token;
+        const cur = order.indexOf(this._mon.index);
+        this._monOverride = order[(cur + dir + order.length) % order.length];
+        const g = global.display.get_monitor_geometry(this._monOverride);
+        try { await this._helper.request({op: 'monitor', x: g.x, y: g.y}); } catch (e) { this._notify(e.message.split('\n')[0]); return; }
+        if (this._token !== token || !this._root) return;
+        this._pickRecent = true;
+        await this._refreshNow();
+    }
+
+    // 基準のモニタを、前面の窓のいるモニタに戻す（窓を別のモニタへ送ったあと）
+    _followFocus() {
+        if (this._monOverride === null || this._monOverride === undefined) return;
+        this._monOverride = null;
+        this._helper.request({op: 'monitor'}).catch(() => {});
     }
 
     _addLabels() {
         this._pendingLabel = new St.Label({style_class: 'winmode-pending', text: '', visible: false});
         this._msgLabel = new St.Label({style_class: 'winmode-msg', text: '', visible: false});
         this._hint = new St.Label({style_class: 'winmode-hint', text: HINT});
-        for (const l of [this._pendingLabel, this._msgLabel, this._hint]) this._root.add_child(l);
+        this._monChip = new St.Label({style_class: 'winmode-monchip', text: '', visible: false});
+        this._emptyLabel = new St.Label({style_class: 'winmode-empty', text: '', visible: false});
+        for (const l of [this._pendingLabel, this._msgLabel, this._hint, this._monChip, this._emptyLabel]) this._root.add_child(l);
     }
 
     _notify(text) {
@@ -326,6 +427,8 @@ export default class WinMode extends Extension {
         case 'cancel': { const o = this._origin; this._leave(); if (o) o.activate(global.get_current_time()); break; }
         case 'cmdline': this._cmd.open(action.args.length ? `${action.args.join(' ')} ` : ''); break;      // 引数があれば、入力欄に先に入れて開く（例: map S cmdline save）
         case 'undo': this._repeatRun('undo', count ?? 1); break;
+        case 'redo': this._repeatRun('redo', count ?? 1); break;
+        case 'monitor': this._switchMonitor(action.args[0] === 'prev' ? -1 : 1); break;
         case 'win': this._execLine(action.args.join(' ')); break;
         case 'win!': this._execLine(action.args.join(' ')).then(res => { if (this._root && res && res.kind !== 'error') this._leave(); }); break;   // 実行して成功したら、すぐモードを抜ける
         case 'loop': this._repeatRun(action.args.join(' '), count ?? 1); break;
@@ -343,7 +446,7 @@ export default class WinMode extends Extension {
         if (i < 0 || !this._tiles[i]) { this._notify('その先に窓がありません'); return; }
         const a = this._actors.get(this._tiles[i].top);
         if (a) a.meta_window.delete(global.get_current_time());
-        this._refreshSoon();
+        this._refreshSoon(1200);
     }
 
     // デスクトップの切り替え。next は、回数があればその番号のデスクトップへ（3gt）。prev は回数ぶん戻る。切り替えたら、モードを抜ける。
@@ -388,12 +491,16 @@ export default class WinMode extends Extension {
     async _runLine(line, leave = false, quiet = false) {
         const token = this._token;
         let res;
+        const stopWatch = this._watchWhileBusy();
         try {
             res = await this._helper.request({op: 'run', line});
         } catch (e) {
             res = {kind: 'error', text: e.message};
+        } finally {
+            stopWatch();
         }
         if (this._token !== token || !this._root) return res;
+        if (/^(win\s+)?send\b/.test(line.trim())) this._followFocus();       // 窓を送ったら、基準のモニタも、窓に付いていく
         await this._refreshNow();
         if (this._token !== token || !this._root) return res;
         if (res.kind === 'done' && leave) { this._leave(); return res; }
@@ -431,29 +538,58 @@ export default class WinMode extends Extension {
     // 同じ命令を n 回、順に実行してから、窓の並びを取り直して描き直す
     async _repeatRun(line, n) {
         const token = this._token;
-        for (let k = 0; k < n; k++) {
-            const res = await this._helper.request({op: 'run', line}).catch(e => ({kind: 'error', text: e.message}));
-            if (res.kind === 'error') { this._notify(res.text.split('\n')[0]); break; }
+        const stopWatch = this._watchWhileBusy();
+        try {
+            for (let k = 0; k < n; k++) {
+                const res = await this._helper.request({op: 'run', line}).catch(e => ({kind: 'error', text: e.message}));
+                if (res.kind === 'error') { this._notify(res.text.split('\n')[0]); break; }
+            }
+        } finally {
+            stopWatch();
         }
-        if (this._token === token) this._refreshSoon();
+        if (this._token === token) await this._refreshNow();
     }
 
-    // 窓が閉じる・動くのを少し待って、並びを取り直して描き直す（窓の動きが落ち着くまでの、ごく短い待ち）
-    _refreshSoon() {
+    // 命令の実行中（窓を置くのに 1 秒近くかかることがある）、窓が動いて落ち着くたびに、並びを取り直して描き直す。
+    // 命令が終わるのを待たずに、結果が画面に出る。返り値は、見張りをやめる関数。
+    _watchWhileBusy() {
         const token = this._token;
-        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 90, () => {
-            if (this._token === token && this._root) this._refreshNow();
-            return GLib.SOURCE_REMOVE;
+        let last = this._sig(), still = 0, stopped = false;
+        const id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 50, () => {
+            if (stopped || this._token !== token || !this._root) return GLib.SOURCE_REMOVE;
+            const now = this._sig();
+            if (now !== last) { last = now; still = 0; return GLib.SOURCE_CONTINUE; }
+            still += 50;
+            if (still === 100 && (!this._cache || this._cache.sig !== now) && !this._fetching) this._refreshNow();
+            return GLib.SOURCE_CONTINUE;
+        });
+        return () => { stopped = true; GLib.source_remove(id); };
+    }
+
+    // 窓が閉じる・動くのを待って、並びを取り直して描き直す。窓の位置などが変わって 60 ミリ秒落ち着いたら、すぐ取り直す（変わらなければ maxMs で取り直す）
+    _refreshSoon(maxMs = 600) {
+        const token = this._token;
+        const base = this._cache ? this._cache.sig : null;
+        let last = this._sig(), still = 0, t = 0;
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 30, () => {
+            if (this._token !== token || !this._root) return GLib.SOURCE_REMOVE;
+            t += 30;
+            const now = this._sig();
+            if (now !== last) { last = now; still = 0; } else still += 30;
+            if ((now !== base && still >= 60) || t >= maxMs) { this._refreshNow(); return GLib.SOURCE_REMOVE; }
+            return GLib.SOURCE_CONTINUE;
         });
     }
 
-    async _refreshNow() {
+    async _refreshNow(depth = 0) {
         const token = this._token;
         this._cache = null;
         try {
             const data = await this._fetch();
             this._forcedTop = new Map();          // 取り直したので、重なり順は確かなものになった
             if (this._token === token && this._root) this._start(data, true);
+            // 取っているあいだに、また窓が動いていたら、もう 1 回（無限には繰り返さない）
+            if (this._token === token && this._root && depth < 2 && this._cache && this._cache.sig !== this._sig()) await this._refreshNow(depth + 1);
         } catch (e) {
             this._notify(e.message.split('\n')[0]);
         }
@@ -461,16 +597,17 @@ export default class WinMode extends Extension {
 
     // ---- スタック（重なった窓）の層の切り替え: Python を介さず、その場で ----
 
-    // 選んでいるタイルの重なりで、いま手前の層から count 層ずらした層を手前に出す（層は ID の昇順で一巡）
+    // 選んでいるタイルの重なりで、いま手前の層から count 層ずらした層を手前に出す（層は ID の昇順で一巡）。
+    // 窓の複製は重なりの中に並べて出してあるので、描き直さず、枠を移して窓を前面に出すだけ（Python も呼ばない）。
     _stackStep(dir, count) {
         const tile = this._tiles[this._sel];
         if (!tile || tile.layers.length < 2) { this._notify('選んでいる窓に、重なりはありません'); return; }
         const layers = tile.layers, n = layers.length;
-        const i = (layers.indexOf(tile.top) + dir * count % n + n) % n;
+        const i = (((layers.indexOf(tile.top) + dir * count) % n) + n) % n;
         this._goToWindow(layers[i]);
     }
 
-    // 窓 id を前面に出し、そのタイルを選ぶ。並びの外の窓（最大化・別のモニタ）なら、前面に出してモードを抜ける。
+    // 窓 id を前面に出し、そのタイルを選ぶ。並びの外の窓（別のモニタなど）なら、前面に出してモードを抜ける。
     _goToWindow(id) {
         const a = this._actors && this._actors.get(id) || this._actorById().get(id);
         if (!a) { this._notify('その窓は、もうありません'); return; }
@@ -478,8 +615,10 @@ export default class WinMode extends Extension {
         const i = this._tiles.findIndex(t => t.layers.includes(id));
         w.activate(global.get_current_time());
         if (i < 0) { this._leave(); return; }
-        this._forcedTop.set(this._tiles[i].index, id);
-        this._draw({...this._data, focus: id});       // 窓の並びのデータはそのままに、手前の層・選択だけ取り直して描き直す（Python に聞かない）
+        this._tiles[i].top = id;
+        this._forcedTop.set(this._tiles[i].index, id);       // 重なり順が追いつくまで、これを手前とみなす
+        this._sel = i;
+        this._frameTo(i);
     }
 
     // ---- 背後の画面でのプレビュー（選択部品・コマンドラインから） ----
@@ -608,15 +747,15 @@ export default class WinMode extends Extension {
         if (target) target.activate(global.get_current_time());
     }
 
-    // 枠を i 番のタイルに置く
+    // 枠を i 番のタイルの、手前の層（選んでいる窓）の複製に置く
     _frameTo(i) {
         const t = this._tiles[i];
         if (!t || !this._frame) return;
-        const [fx, fy, fw, fh] = t.rect;
-        const below = Math.min(t.layers.length - 1, MAX_PEEK);
+        const th = t.thumbs.get(t.top);
+        if (!th) return;
         // 枠は窓の内側に描く（外側に描くと、モニタの端の窓で、モニタの外を切り取る処理に切られてしまう）
-        this._frame.set_position(fx, fy);
-        this._frame.set_size(fw * SHRINK + below * PEEK, fh * SHRINK + below * PEEK);
+        this._frame.set_position(th.x, th.y);
+        this._frame.set_size(th.w, th.h);
         this._frame.show();
     }
 
@@ -634,13 +773,13 @@ export default class WinMode extends Extension {
         return m;
     }
 
-    // 窓 1 枚の複製を、(ox, oy) だけずらして置く。actor の位置（影を含む）を基準に、縮める。
-    _clone(actor, ox, oy, scale) {
+    // 窓の複製を、枠 fr（窓の外枠）が th（x, y, w, h, s=倍率）に収まるように置く。actor の位置（影を含む）を基準に、縮める。
+    _clone(actor, fr, th) {
         const c = new Clutter.Clone({source: actor});
         c.set_pivot_point(0, 0);
-        c.set_position(actor.x + ox, actor.y + oy);
+        c.set_position(th.x + th.s * (actor.x - fr.x), th.y + th.s * (actor.y - fr.y));
         c.set_size(actor.width, actor.height);
-        c.set_scale(scale, scale);
+        c.set_scale(th.s, th.s);
         this._layer.add_child(c);
         return c;
     }
@@ -657,47 +796,136 @@ export default class WinMode extends Extension {
         }
     }
 
+    // 2 つの枠 a・b（[x, y, w, h]）が、小さいほうの 4% 以上重なっているか
+    _overlaps(a, b) {
+        const w = Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0]);
+        const h = Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1]);
+        return w > 0 && h > 0 && w * h > 0.04 * Math.min(a[2] * a[3], b[2] * b[3]);
+    }
+
+    // 各タイルの置き場所（cell）を決める。窓が互いに重なっていなければ、窓のある位置のまま。
+    // 部分的に重なった窓があるときは、上の窓しか見えなくなってしまうので、モニタ全体に並べ直して、全部が見えるようにする（重なり＝スタックの中身は、そのまま保つ）。
+    // 返り値は、並べ直したか。
+    _layoutCells(tiles) {
+        const spread = tiles.some((a, i) => tiles.some((b, j) => j > i && this._overlaps(a.real, b.real)));
+        if (!spread) {
+            for (const t of tiles) t.cell = {x: t.real[0], y: t.real[1], w: t.real[2], h: t.real[3]};
+            return false;
+        }
+        const m = this._mon, n = tiles.length;
+        const R = {x: m.x + SPREAD_MARGIN.left, y: m.y + SPREAD_MARGIN.top, w: m.width - SPREAD_MARGIN.left - SPREAD_MARGIN.right, h: m.height - SPREAD_MARGIN.top - SPREAD_MARGIN.bottom};
+        const cols = Math.max(1, Math.min(n, Math.round(Math.sqrt(n * R.w / R.h))));
+        const rows = Math.ceil(n / cols);
+        // 元の位置の読み順（上の段から、左から右）で、行ごとに分けて並べる
+        const byY = [...tiles].sort((a, b) => (a.real[1] + a.real[3] / 2) - (b.real[1] + b.real[3] / 2));
+        const order = [];
+        for (let r = 0; r < rows; r++)
+            order.push(...byY.slice(r * cols, (r + 1) * cols).sort((a, b) => (a.real[0] + a.real[2] / 2) - (b.real[0] + b.real[2] / 2)));
+        const gap = 24, cw = (R.w - gap * (cols - 1)) / cols, ch = (R.h - gap * (rows - 1)) / rows;
+        order.forEach((t, k) => {
+            const c = k % cols, r = Math.floor(k / cols);
+            t.cell = {x: R.x + c * (cw + gap), y: R.y + r * (ch + gap), w: cw, h: ch};
+        });
+        return true;
+    }
+
+    // タイルの中の窓の複製の置き場所（thumbs: 窓 ID → {x, y, w, h, s}）と、名前の札を出すか。
+    //   窓が 1 枚で、並べ直していないなら、窓のある位置のまま少しだけ縮める。
+    //   重なりでは、枠の中に全部の窓を並べる（いちばん大きく見える並べ方を選ぶ）。
+    _layoutThumbs(tile, spread) {
+        const {cell} = tile, ids = tile.layers, n = ids.length;
+        const fr = new Map(ids.map(id => [id, this._actors.get(id).meta_window.get_frame_rect()]));
+        tile.thumbs = new Map();
+        tile.labels = n > 1 || spread;
+        if (!tile.labels) {
+            tile.thumbs.set(ids[0], {x: cell.x, y: cell.y, w: cell.w * SHRINK, h: cell.h * SHRINK, s: SHRINK});
+            return;
+        }
+        const top = spread ? 36 : 0;             // 並べ直したときは、番号の札を枠の中の上に出す
+        const inner = {x: cell.x + CELL_PAD, y: cell.y + CELL_PAD + top, w: cell.w - 2 * CELL_PAD, h: cell.h - 2 * CELL_PAD - top};
+        let best = null;
+        for (let c = 1; c <= n; c++) {
+            const rows = Math.ceil(n / c);
+            const sw = (inner.w - CELL_GAP * (c - 1)) / c, sh = (inner.h - CELL_GAP * (rows - 1)) / rows;
+            const s = Math.min(...ids.map(id => Math.min(sw / fr.get(id).width, (sh - LABEL_H) / fr.get(id).height, 1)));
+            if (!best || s > best.s) best = {c, rows, sw, sh, s};
+        }
+        ids.forEach((id, k) => {
+            const col = k % best.c, row = Math.floor(k / best.c), f = fr.get(id);
+            const s = Math.min(best.sw / f.width, (best.sh - LABEL_H) / f.height, 1);
+            const w = f.width * s, h = f.height * s;
+            tile.thumbs.set(id, {x: inner.x + col * (best.sw + CELL_GAP) + (best.sw - w) / 2, y: inner.y + row * (best.sh + CELL_GAP) + LABEL_H, w, h, s});
+        });
+    }
+
     _draw(data) {
         this._layer.destroy_all_children();
         this._data = data;
         this._actors = this._actorById();
         // 手前の層は、いまの重なり順（global.get_window_actors() は奥から手前の順）から求める。取っておいたデータの top は古いことがある。
         const z = new Map([...global.get_window_actors()].map((a, k) => [a.meta_window.get_id(), k]));
-        this._tiles = data.tiles.map(t => {
+        this._tiles = [...data.tiles, ...(data.extras || [])].map(t => {
             const alive = t.layers.filter(id => this._actors.has(id));
             // 窓を前面に出した直後は、重なり順がまだ追いついていない。自分で手前にした層は、取り直すまで、それを手前とする。
             const forced = this._forcedTop.get(t.index);
             const top = alive.includes(forced) ? forced
                 : alive.reduce((best, id) => (best === null || z.get(id) > z.get(best) ? id : best), null);
-            return {...t, layers: alive, top};
+            return {...t, layers: alive, top, real: t.rect};
         }).filter(t => t.top !== null);
         this._previewBox = null;
+        const spread = this._layoutCells(this._tiles);
+        for (const t of this._tiles) { t.rect = [t.cell.x, t.cell.y, t.cell.w, t.cell.h]; this._layoutThumbs(t, spread); }
         this._frame = new St.Widget({style_class: 'winmode-frame'});
         this._frame.hide();
         for (const tile of this._tiles) {
-            const below = tile.layers.filter(id => id !== tile.top).slice(0, MAX_PEEK);
-            // 下の層を先に（奥から）描く。奥ほど大きくずらす
-            below.slice().reverse().forEach((id, i) => {
-                const a = this._actors.get(id);
-                const depth = below.length - i;
-                if (a) this._clone(a, depth * PEEK, depth * PEEK, SHRINK);
-            });
-            this._clone(this._actors.get(tile.top), 0, 0, SHRINK);
-
-            const [fx, fy] = tile.rect;
-            const n = tile.layers.length;
-            const badge = new St.Label({
-                style_class: 'winmode-badge' + (n > 1 ? ' winmode-badge-stack' : ''),
-                text: n > 1 ? `${tile.index} ×${n}` : `${tile.index}`,
-            });
-            badge.set_position(fx, fy >= 44 ? fy - 34 : fy + 8);           // 窓の左上の外側（上に余白がなければ内側）
-            this._layer.add_child(badge);
+            const n = tile.layers.length, {cell} = tile;
+            if (tile.labels) {                                                     // 重なり・並べ直しでは、窓のまとまりを枠で示す
+                const box = new St.Widget({style_class: 'winmode-cell', x: cell.x, y: cell.y, width: cell.w, height: cell.h});
+                this._layer.add_child(box);
+            }
+            for (const id of tile.layers) {
+                const a = this._actors.get(id), th = tile.thumbs.get(id);
+                this._clone(a, a.meta_window.get_frame_rect(), th);
+                if (!tile.labels) continue;
+                const mw = a.meta_window;
+                const name = (mw.get_wm_class() || '').split('.').pop();
+                const label = new St.Label({style_class: 'winmode-wlabel', text: `${name}  ${mw.get_title() || ''}`});
+                label.clutter_text.set_ellipsize(Pango.EllipsizeMode.END);
+                label.set_position(th.x, th.y - LABEL_H + 2);
+                label.set_width(Math.max(60, th.w));
+                this._layer.add_child(label);
+            }
+            // 番号（位置）と、重なっている枚数は、別の札にする
+            const num = new St.Label({style_class: 'winmode-badge', text: `${tile.index}`});
+            const inside = spread || cell.y < 44;
+            num.set_position(inside ? cell.x + 8 : cell.x, inside ? cell.y + 6 : cell.y - 34);
+            this._layer.add_child(num);
+            if (n > 1) {
+                const chip = new St.Label({style_class: 'winmode-badge winmode-badge-stack', text: `重なり ${n} 枚`});
+                chip.set_position(num.x + 46, num.y);
+                this._layer.add_child(chip);
+            }
         }
         this._layer.add_child(this._frame);
+        if (this._emptyLabel) {
+            this._emptyLabel.visible = !this._tiles.length;
+            if (!this._tiles.length) {
+                this._emptyLabel.text = 'このモニタには、窓がありません\nt 配置（起動もできる）   o アプリを起動   Space 別のモニタへ';
+                const [, w] = this._emptyLabel.get_preferred_width(-1), [, h] = this._emptyLabel.get_preferred_height(-1);
+                this._emptyLabel.set_position(Math.round(this._mon.x + (this._mon.width - w) / 2), Math.round(this._mon.y + (this._mon.height - h) / 2));
+            }
+        }
 
-        // 初めの選択は、前面の窓のいるタイル（いなければ選ばない）
+        // 初めの選択は、前面の窓のいるタイル。モニタを切り替えたときは、そのモニタで最近使った窓のタイル（なければ選ばない）
         this._sel = -1;
-        const i0 = this._tiles.findIndex(t => t.layers.includes(data.focus));
+        let i0 = this._tiles.findIndex(t => t.layers.includes(data.focus));
+        if (i0 < 0 && this._pickRecent) {
+            for (const w of global.display.get_tab_list(Meta.TabList.NORMAL, global.workspace_manager.get_active_workspace())) {
+                i0 = this._tiles.findIndex(t => t.layers.includes(w.get_id()));
+                if (i0 >= 0) break;
+            }
+        }
+        this._pickRecent = false;
         if (i0 >= 0) this._select(i0);
     }
 }

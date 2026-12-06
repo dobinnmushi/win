@@ -6,6 +6,14 @@
     border-radius: 999px; padding: 2px 10px;
 }
 .winmode-badge-stack { background-color: #f5c211; }
+/* 基準でないモニタを暗くする・基準のモニタの札 */
+.winmode-shade { background-color: rgba(0, 0, 0, 0.55); }
+.winmode-monchip { color: #0b1020; background-color: #78aeed; font-weight: bold; font-size: 15px; border-radius: 999px; padding: 4px 16px; }
+.winmode-empty { color: #ffffff; font-size: 20px; text-align: center; background-color: rgba(12, 14, 20, 0.85); border-radius: 12px; padding: 16px 28px; }
+/* 重なり（スタック）・並べ直しで見せる、窓のまとまりの枠と、窓の名前の札 */
+.winmode-cell { border: 1px solid rgba(255, 255, 255, 0.28); border-radius: 12px; background-color: rgba(255, 255, 255, 0.05); }
+.winmode-wlabel { color: rgba(255, 255, 255, 0.8); font-size: 13px; }
+
 /* 画面の下の文字は、白い窓の上でも読めるよう、暗い背景の札にする */
 .winmode-hint { color: rgba(255, 255, 255, 0.75); font-size: 13px; background-color: rgba(12, 14, 20, 0.85); border-radius: 8px; padding: 4px 12px; }
 .winmode-pending { color: #ffffff; font-size: 22px; font-weight: bold; background-color: rgba(12, 14, 20, 0.9); border-radius: 8px; padding: 2px 14px; }

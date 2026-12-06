@@ -19,7 +19,8 @@ Window Calls 拡張（window-calls@domandoman.xyz）の D-Bus を呼んで、
   win group new 作業 firefox     窓のグループ（1 つの枠を共有し、next・prev・select でタブのように切り替える）
   win focus 'firefox?'          Firefox へ飛ぶ（なければ起動、すでにいれば次の窓へ巡回）
   win send                       前面の窓を、別のモニタへ送る（位置と大きさの割合を保つ）
-  win undo                       直前の操作（layout・place・here・group・set・send）を元に戻す
+  win undo                       直前の操作（layout・place・here・group・set・send・min・max など）を元に戻す
+  win redo                       元に戻した操作をやり直す
   win stats                      使用の集計（コマンドごとの回数。キー経由か手入力か）
   win desktop 2                  2 番目のデスクトップへ切り替える（next・prev・list も。要 win-helper@local）
   win pick                       窓の一覧を小さく出し、j/k・矢印・Enter で選んで前面に出す

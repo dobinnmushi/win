@@ -85,6 +85,30 @@ def find_screen(choice=None):
     return Screen(chosen[1], chosen[0][4], chosen[0][5][0][0])
 
 
+def all_screens():
+    """すべてのモニタ（Screen）。左から右（同じなら上から下）の順。"""
+    monitors, logical = display_state()
+    return [Screen(r, lm[4], lm[5][0][0]) for lm, r in sorted(((lm, logical_rect(lm, monitors)) for lm in logical),
+                                                              key=lambda t: (t[1][0], t[1][1]))]
+
+
+def screen_at(x, y):
+    """左上が (x, y) のモニタ（Screen）。なければ WinError。"""
+    for s in all_screens():
+        if s.rect[0] == x and s.rect[1] == y:
+            return s
+    raise WinError(tr("モニタが見つかりません: ({0}, {1})").format(x, y))
+
+
+def screen_of(screens, rect):
+    """窓の枠 rect の中心があるモニタ（なければ、中心がいちばん近いモニタ）。screens が空なら None。"""
+    cx, cy = rect[0] + rect[2] / 2, rect[1] + rect[3] / 2
+    for s in screens:
+        if s.rect[0] <= cx < s.rect[0] + s.rect[2] and s.rect[1] <= cy < s.rect[1] + s.rect[3]:
+            return s
+    return min(screens, key=lambda s: abs(s.rect[0] + s.rect[2] / 2 - cx) + abs(s.rect[1] + s.rect[3] / 2 - cy), default=None)
+
+
 _DEFAULT_SCREEN = [None]     # この実行の既定の基準モニタ（コマンド行の -m。最初に 1 回だけ決める）。小窓の中での切り替えは、これを書き換えず Screen を渡す
 
 

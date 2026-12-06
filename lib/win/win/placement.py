@@ -11,6 +11,7 @@ import sys
 import time
 
 from .common import WinError
+from .desktop import helper_call
 from .i18n import tr
 from .screen import default_screen, find_screen, load_config
 from .layouts import compute_rects, resolve_layout
@@ -33,24 +34,52 @@ def is_maximized(wc, wid):
     return bool(d.get("maximized_horizontally") or d.get("maximized_vertically") or d.get("fullscreen"))
 
 
+_FRESH = {}                 # launch() が返した窓の ID → 返した時刻。起動直後の窓は、あとから動かされやすいので、Shell 側でも位置を見張らせる
+FRESH_SECONDS = 30
+PIN_MS = 8000               # 起動直後の窓を、位置が合うまで Shell 側で見張る最長の時間
+
+
+def is_fresh(wid):
+    return time.time() - _FRESH.get(wid, 0) < FRESH_SECONDS
+
+
+def pin_window(wid, rect, ms=PIN_MS):
+    """窓を rect に置き、窓が出きって落ち着くまで、Shell の中で見張らせる（拡張 win-helper@local の Pin）。
+    ポーリングは 0.05 秒おきにしか見られないが、Shell の中なら、窓が現れた・動いた瞬間に置き直せる。
+    拡張が古い・ないときは何もしない（そのときは、呼んだ側の繰り返しの置き直しだけで動く）。"""
+    try:
+        helper_call("Pin", "uiiiiu", wid, rect[0], rect[1], rect[2], rect[3], ms)
+    except WinError:
+        pass
+
+
 def place_settled(wc, wid, rect, tries=8):
     """窓を rect に置き、起動直後にアプリ自身が動かして元に戻る場合に備えて、定着するまで繰り返す。
 
     位置が合っていて、大きさが要求以上なら（最小サイズで縮まらないだけなので）それで確定する。
+    起動直後の窓（launch が返したもの）は、0.3 秒間見て確かめ、Shell の中でも見張らせる。すでにあった窓は、合っているのを 2 回見たら終わる。
     返り値は None（ぴったり）か、実際の枠 (x, y, w, h)。
     """
     rect, got = tuple(rect), None
+    fresh = is_fresh(wid)
+    if fresh:
+        pin_window(wid, rect)
     for _ in range(tries):
         place(wc, wid, rect)
-        seen_ok, moved = False, False
-        for _ in range(6):                       # 0.3 秒待つあいだ、0.05 秒ごとに見る
+        seen_ok, moved, stable = False, False, 0
+        for _ in range(6):                       # 0.05 秒ごとに見る（起動直後の窓は 0.3 秒間、すでにあった窓は合っているのを 2 回見るまで）
             time.sleep(0.05)
             got = tuple(wc.rect(wid))
             if got == rect:
                 seen_ok = True
-            elif seen_ok:                        # いったん合ったのに、アプリ自身に動かされた（保存した大きさの復元など）: すぐ置き直す
-                moved = True
-                break
+                stable += 1
+                if not fresh and stable >= 2:
+                    break
+            else:
+                stable = 0
+                if seen_ok:                      # いったん合ったのに、アプリ自身に動かされた（保存した大きさの復元など）: すぐ置き直す
+                    moved = True
+                    break
         if moved:
             continue
         if got[:2] != rect[:2]:
@@ -132,7 +161,9 @@ def launch(wc, cmdline, timeout=20):
     except OSError as e:
         raise WinError(tr("起動できません: {0}: {1}").format(argv[0], e))
     try:
-        return wait_new_window(wc, before, timeout, cmdline)
+        w = wait_new_window(wc, before, timeout, cmdline)
+        _FRESH[w["id"]] = time.time()
+        return w
     except WinError as e:
         name = os.path.basename(argv[0])
         running = subprocess.run(["pgrep", "-x", name[:15]], capture_output=True).returncode == 0
@@ -187,6 +218,28 @@ def expand_multi(wc, sels, n):
         used |= {w["id"] for w in got}
         out += [str(w["id"]) for w in got]
     return out
+
+
+def adopt_successor(wc, wid, known, timeout=8):
+    """起動した窓 wid が消えた（スプラッシュ画面が閉じて、本体の窓が別に出る）とき、新しく現れた窓を探して返す。なければ None。
+    known: すでに知っている窓の ID（起動前からあった窓と、配置済みの窓）。"""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        new = [w for w in normal_windows(wc) if w["id"] not in known]
+        if new:
+            w = new[-1]
+            _FRESH[w["id"]] = time.time()
+            return w
+        time.sleep(0.1)
+    return None
+
+
+def window_alive(wc, wid):
+    try:
+        wc.rect(wid)
+        return True
+    except WinError:
+        return False
 
 
 def cmd_layout(args):
@@ -308,6 +361,7 @@ def cmd_layout(args):
             from .groups import get_group        # 逆向きの依存: 循環インポートを避けて、使うときに読み込む
             ent.add(wc, [m["id"] for m in get_group(wc, p[1])["members"]])
     ent.commit()
+    known = {w["id"] for w in normal_windows(wc)}                     # 起動前からあった窓（起動した窓が消えたとき、後継の窓を見分ける）
     placed, results, settling, group_jobs = {}, [], [], []
     with ThreadPoolExecutor(max_workers=max(1, n)) as pool:           # 置いたあとの定着待ち（窓ごとに 0.3 秒以上）は並行して行う
         for i, (r, p) in enumerate(zip(rects, plan), 1):
@@ -334,11 +388,27 @@ def cmd_layout(args):
     # 前面に出したあとに、アプリ自身が大きさを戻すことがある（Firefox で 5px 足りなくなった例）。ずれた窓は、もう一度置き直す
     launched = any(p is not None and p[0] == "run" for p in plan)
     got_by = {}
-    for delay in ((0.5, 1.5) if launched else (0.5,)):        # 起動した窓は、セッションの復元などで遅れて動くことがあるので、もう 1 回確認する
+    for delay in ((0.4, 1.5) if launched else (0.3,)):        # 起動した窓は、セッションの復元などで遅れて動くことがあるので、もう 1 回確認する
         time.sleep(delay)
-        for wid, r, i in results:
+        known |= {wid for wid, _r, _i in results}
+        for k, (wid, r, i) in enumerate(results):
+            if i < 0:
+                continue
+            if not window_alive(wc, wid):                      # 起動した窓が消えた: スプラッシュ画面だったかもしれない。後継の窓を置く
+                succ = adopt_successor(wc, wid, known) if wid in _FRESH else None
+                if succ is None:
+                    got_by.pop(wid, None)
+                    results[k] = (wid, r, -i)                  # 置けなかった印（下で知らせる）
+                    continue
+                known.add(succ["id"])
+                results[k] = (succ["id"], r, i)
+                wid = succ["id"]
+                wc.simple("Activate", wid)
             got_by[wid] = None if tuple(wc.rect(wid)) == tuple(r) else place_settled(wc, wid, r, tries=6)
     for wid, r, i in results:
+        if i < 0:
+            print(tr("  注意: タイル {0} に起動した窓が見つからなくなりました").format(-i), file=sys.stderr)
+            continue
         got = got_by.get(wid)
         if got:
             print(tr("  注意: タイル {0} の窓は希望の大きさにならず {1}x{2}@({3},{4}) です（最小サイズなど）").format(i, got[2], got[3], got[0], got[1]), file=sys.stderr)
