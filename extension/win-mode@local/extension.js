@@ -17,6 +17,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {buildKeymap, helpRows, KeyEngine} from './keys.js';
 import {CommandLine, Helper} from './cmdline.js';
 import {Picker} from './picker.js';
+import {runBareKeyShortcut} from './barekeys.js';
 import * as Background from 'resource:///org/gnome/shell/ui/background.js';
 import {ensureApps, quote, routeNative} from './flows.js';
 
@@ -61,13 +62,14 @@ function keyName(ev) {
 
 export default class WinMode extends Extension {
     enable() {
-        // 標準の「Super 単押しでアクティビティ画面」の処理を、信号のハンドラごと止めて、こちらを呼ぶ（Pop Shell 系の Super Key 拡張と同じ考え方）。
-        // 止めるのは、いま繋がっているハンドラだけ（signal_handler_find は先頭の 1 つしか返さないので、ID 一致の全部を止める）。
-        GObject.signal_handlers_block_matched(global.display, {signalId: 'overlay-key'});
-        this._overlayId = global.display.connect('overlay-key', () => this._toggle());
-        // 直接のショートカット（モードの外で効く。割り当ては dconf の org.gnome.shell.extensions.win-mode で変えられる）
         this._settings = this.getSettings();
+        // Super 単押しの乗っ取り（設定 takeover-super、既定はオフ）。設定を変えると、再ログインなしで切り替わる
+        this._overlayId = 0;
+        this._applyTakeover();
+        this._takeId = this._settings.connect('changed::takeover-super', () => this._applyTakeover());
+        // 直接のショートカット（モードの外で効く。割り当ては dconf の org.gnome.shell.extensions.win-mode で変えられる）
         const bind = (name, fn) => Main.wm.addKeybinding(name, this._settings, Meta.KeyBindingFlags.NONE, Shell.ActionMode.NORMAL, fn);
+        bind('enter-mode', () => this._toggle());
         bind('open-cmdline', () => { this._enter(); if (this._cmd) this._cmd.open(''); });
         bind('nav-next', () => this._navDirect('nav next'));
         bind('nav-prev', () => this._navDirect('nav prev'));
@@ -85,13 +87,28 @@ export default class WinMode extends Extension {
         for (const id of [this._warmId, this._checkId]) if (id) GLib.source_remove(id);
         this._warmId = this._checkId = 0;
         if (this._minId) { global.window_manager.disconnect(this._minId); this._minId = 0; }
-        for (const n of ['open-cmdline', 'nav-next', 'nav-prev']) Main.wm.removeKeybinding(n);
+        for (const n of ['enter-mode', 'open-cmdline', 'nav-next', 'nav-prev']) Main.wm.removeKeybinding(n);
+        this._settings.disconnect(this._takeId);
+        this._takeover(false);
         this._settings = null;
-        global.display.disconnect(this._overlayId);
-        GObject.signal_handlers_unblock_matched(global.display, {signalId: 'overlay-key'});
         this._leave();
         this._helper.stop();
         this._helper = null;
+    }
+
+    // 標準の「Super 単押しでアクティビティ画面」の処理を、信号のハンドラごと止めて、こちらを呼ぶ（Pop Shell 系の Super Key 拡張と同じ考え方）。
+    // 止めるのは、いま繋がっているハンドラだけ（signal_handler_find は先頭の 1 つしか返さないので、ID 一致の全部を止める）。
+    _applyTakeover() { this._takeover(this._settings.get_boolean('takeover-super')); }
+
+    _takeover(on) {
+        if (on && !this._overlayId) {
+            GObject.signal_handlers_block_matched(global.display, {signalId: 'overlay-key'});
+            this._overlayId = global.display.connect('overlay-key', () => this._toggle());
+        } else if (!on && this._overlayId) {
+            global.display.disconnect(this._overlayId);
+            this._overlayId = 0;
+            GObject.signal_handlers_unblock_matched(global.display, {signalId: 'overlay-key'});
+        }
     }
 
     // モードに入らずに、窓を次・前へ（常駐の補助プロセスで実行するので、Python の起動を待たない）
@@ -196,7 +213,7 @@ export default class WinMode extends Extension {
         this._grab = Main.pushModal(this._root, {actionMode: Shell.ActionMode.SYSTEM_MODAL});   // 既定の NONE は、Super 単押しを含む全ショートカットを止める
         if (!this._grab) { this._leave(); return; }
         // モード中も Super の単押しだけは受け取る（もう一度押して抜けるため。ほかのショートカットは止まったまま）
-        Main.wm.allowKeybinding('overlay-key', Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW | Shell.ActionMode.SYSTEM_MODAL);
+        if (this._overlayId) Main.wm.allowKeybinding('overlay-key', Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW | Shell.ActionMode.SYSTEM_MODAL);
         this._root.grab_key_focus();
         this._root.connect('key-press-event', (_a, ev) => this._onKey(ev));
 
@@ -395,6 +412,7 @@ export default class WinMode extends Extension {
 
     _onKeyInner(ev) {
         if ((this._cmd && this._cmd.isOpen) || (this._picker && this._picker.isOpen)) return Clutter.EVENT_PROPAGATE;      // コマンドライン・選択部品の入力は、その入力欄が受け取る
+        if (runBareKeyShortcut(ev.get_key_symbol())) return Clutter.EVENT_STOP;      // 変換・無変換など（モード中は GNOME のショートカットが止まるので、ここで実行する）
         const name = keyName(ev);
         if (name === null) return Clutter.EVENT_STOP;
         if (this._data) this._feed(name);

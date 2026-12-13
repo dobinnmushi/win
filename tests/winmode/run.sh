@@ -37,7 +37,30 @@ mkdir -p "$XDG_CONFIG_HOME/glib-2.0/settings"
 cat > "$XDG_CONFIG_HOME/glib-2.0/settings/keyfile" <<KEYS
 [org/gnome/shell]
 enabled-extensions=['window-calls@domandoman.xyz', 'win-helper@local', 'win-mode@local', 'winmode-test@local']
+
+[org/gnome/shell/extensions/win-mode]
+takeover-super=${WINMODE_TEST_TAKEOVER:-true}
+enter-mode=['<Super><Alt>m']
 KEYS
+# WINMODE_TEST_BAREKEY=1: 変換・無変換のカスタムショートカット（本番と同じ作り）を隔離した設定に入れる。押すと $W/bare.log に 1 行足す（モード中も効くかの試験）
+if [ -n "${WINMODE_TEST_BAREKEY:-}" ]; then
+    printf '#!/bin/sh\necho "$1" >> "%s"\n' "$W/bare.log" > "$W/bare.sh"; chmod +x "$W/bare.sh"; : > "$W/bare.log"
+    CK=/org/gnome/settings-daemon/plugins/media-keys
+    cat >> "$XDG_CONFIG_HOME/glib-2.0/settings/keyfile" <<KEYS2
+[${CK#/}]
+custom-keybindings=['$CK/custom-keybindings/custom0/', '$CK/custom-keybindings/custom1/']
+
+[${CK#/}/custom-keybindings/custom0]
+name='henkan'
+binding='Henkan'
+command='$W/bare.sh on'
+
+[${CK#/}/custom-keybindings/custom1]
+name='muhenkan'
+binding='Muhenkan'
+command='$W/bare.sh off'
+KEYS2
+fi
 # モニタの数（WINMODE_TEST_MONITORS。既定 1）。並べると、2 枚目は x=1600 から
 MONS=; for _ in $(seq 1 ${WINMODE_TEST_MONITORS:-1}); do MONS="$MONS --virtual-monitor 1600x900"; done
 gnome-shell --headless --wayland --no-x11 --wayland-display=wayland-winmode $MONS > "$W/shell.log" 2>&1 &

@@ -118,7 +118,7 @@ def build_parser():
     p.set_defaults(fn=cmd_prompt)
 
     p = sub.add_parser("config", help=tr("設定の窓（ショートカット・コマンド・型）を開く"))
-    p.add_argument("page", nargs="?", default="shortcuts", choices=["shortcuts", "commands", "sets", "layouts"],
+    p.add_argument("page", nargs="?", default="shortcuts", choices=["shortcuts", "commands", "sets", "layouts", "winmode"],
                    help=tr("開くページ"))
     p.set_defaults(fn=cmd_config)
 

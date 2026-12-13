@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <schemalist>
   <schema id="org.gnome.shell.extensions.win-mode" path="/org/gnome/shell/extensions/win-mode/">
+    <key name="takeover-super" type="b">
+      <default>false</default>
+      <summary>Super の単押しで win mode に入る（標準のアクティビティ画面は開かなくなる）</summary>
+    </key>
+    <key name="enter-mode" type="as">
+      <default>[]</default>
+      <summary>win mode に入る（出る）専用のキー。Super の単押しを使わないときの入口</summary>
+    </key>
     <key name="open-cmdline" type="as">
       <default>["&lt;Super&gt;i"]</default>
       <summary>win mode に入って、コマンドラインを直接開く</summary>

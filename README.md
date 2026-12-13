@@ -80,6 +80,14 @@ Files live in `~/.config/win/` and are all optional. They can be symlinks into y
 entries you want into your own `shortcuts.toml`. `--dry-run` shows what would change; `win shortcuts apply`
 only touches the entries listed in the file (plus `--prune`, which removes `win-*` entries not in it).
 
+**win mode (optional).** A GNOME Shell extension (`./install.sh --extension win-mode`, then log out and in and
+`gnome-extensions enable win-mode@local`) adds a vim-like window-control mode: enter it, then move, arrange and
+operate on windows with single keys. Design: `docs/win-mode-design.md` (Japanese).
+It sits next to the shortcuts above and changes nothing until you ask. In `win config`, the **win mode** page sets:
+whether a single press of Super enters the mode (off by default: Super keeps opening the Activities overview, and
+the standard GNOME bindings are untouched), a dedicated key to enter it, the few keys that work without entering it,
+and the keys inside the mode (`~/.config/win/keys`). Changes apply without logging out.
+
 ## Privacy
 
 `win stats` is **on by default**. Each command appends one line to `~/.local/state/win/usage.log`: the time, the

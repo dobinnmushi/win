@@ -272,7 +272,7 @@ def scan_accelerators():
         if n:
             used.setdefault(n, []).append((where, slug))
 
-    def scan_source(src, ids, label):
+    def scan_source(src, ids, label, slug_prefix=None):
         for sid in ids:
             schema = src.lookup(sid, True)
             if schema is None:
@@ -284,7 +284,8 @@ def scan_accelerators():
                 for acc in ([v.get_string()] if t == "s" else (list(v.get_strv()) if t == "as" else [])):
                     if "<" in acc:
                         summary = (schema.get_key(key).get_summary() or "").strip()      # GNOME が持つ説明文（英語のことが多い）
-                        add(acc, f"{label}: {key}" + (f"（{summary}）" if summary else ""))
+                        add(acc, f"{label}: {key}" + (f"（{summary}）" if summary else ""),
+                            f"{slug_prefix}:{key}" if slug_prefix else None)
 
     default = Gio.SettingsSchemaSource.get_default()
     words = ("keybindings", "media-keys", "shell", "mutter", "wm", "settings-daemon")
@@ -294,7 +295,8 @@ def scan_accelerators():
             src = Gio.SettingsSchemaSource.new_from_directory(d, default, False)
         except GLib.Error:
             continue
-        scan_source(src, src.list_schemas(False)[0], tr("拡張 ") + d.split("/")[-2].split("@")[0])
+        ext = d.split("/")[-2].split("@")[0]
+        scan_source(src, src.list_schemas(False)[0], tr("拡張 ") + ext, ext)          # slug は「拡張名:キー名」（設定アプリが、自分のキーを衝突から除くため）
     for e in kb_list():
         if e["binding"]:
             add(e["binding"], tr("自作: {0}").format((e['name'] or e['slug'])), e["slug"])

@@ -43,6 +43,15 @@ export default class extends Extension {
                     st.screenshot(false, stream, (o, res) => { try { st.screenshot_finish(res); } catch (e) { log(`screenshot failed: ${e.message}`); } stream.close(null); });
                     return;
                 }
+                if (name.startsWith('WA-')) {              // WA-m など: Super と Alt を押しながら
+                    const k = Clutter.unicode_to_keysym(name.codePointAt(3));
+                    down(Clutter.KEY_Super_L); down(Clutter.KEY_Alt_L); down(k); up(k); up(Clutter.KEY_Alt_L); up(Clutter.KEY_Super_L);
+                    return;
+                }
+                if (name === 'TAKEOVER-ON' || name === 'TAKEOVER-OFF') {      // 乗っ取りの設定を、動いている途中で切り替える
+                    Main.extensionManager.lookup('win-mode@local').stateObj._settings.set_boolean('takeover-super', name === 'TAKEOVER-ON');
+                    return;
+                }
                 if (name.startsWith('W-')) {               // W-i など: Super を押しながら
                     const k = Clutter.unicode_to_keysym(name.codePointAt(2));
                     down(Clutter.KEY_Super_L); down(k); up(k); up(Clutter.KEY_Super_L);
@@ -65,7 +74,7 @@ export default class extends Extension {
                 const so = Main.extensionManager.lookup('win-mode@local')?.stateObj;
                 const cs = so?.cmdState?.();
                 const ps = so?.pickState?.();
-                log(`after ${name}: focus ${where()}; modal ${Main.modalCount}; windows ${global.get_window_actors().length}; minimized ${global.get_window_actors().filter(a => a.meta_window.minimized).length}` +
+                log(`after ${name}: focus ${where()}; modal ${Main.modalCount}; mode ${so?._root ? 'on' : 'off'}; overview ${Main.overview.visible ? 'on' : 'off'}; windows ${global.get_window_actors().length}; minimized ${global.get_window_actors().filter(a => a.meta_window.minimized).length}` +
                     (cs ? `; cmd=${JSON.stringify(cs)}` : '') + (ps ? `; pick=${JSON.stringify(ps)}` : '') +
                     (name === 'Super' && le ? `; enter cached=${le.cached} ${le.ms.toFixed(1)}ms; last win slots ${Main.extensionManager.lookup('win-mode@local').stateObj.lastFetchMs?.toFixed(0)}ms` : ''));
             });

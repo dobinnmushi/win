@@ -19,6 +19,7 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 import {ensureActorVisibleInScrollView} from 'resource:///org/gnome/shell/misc/animationUtils.js';
 import {highlightMarkup, matchPositions, rank} from './fuzzy.js';
+import {runBareKeyShortcut} from './barekeys.js';
 
 const MAX_ROWS = 8;
 const ROW_HEIGHT = 36;
@@ -169,6 +170,7 @@ export class Picker {
 
     _onKey(ev) {
         const sym = ev.get_key_symbol();
+        if (runBareKeyShortcut(sym)) return Clutter.EVENT_STOP;           // 変換・無変換など（モード中は GNOME のショートカットが止まるので、ここで実行する）
         const ctrl = !!(ev.get_state() & Clutter.ModifierType.CONTROL_MASK);
         const shift = !!(ev.get_state() & Clutter.ModifierType.SHIFT_MASK);
         const opts = this._opts;

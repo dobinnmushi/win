@@ -25,11 +25,12 @@ from .store import SETS, check_win_line, describe_command, load_commands, load_s
 from .sets import set_summary
 from .prompt import ime_is_on, ime_off, ime_set, ime_state, suggest
 from .appstate import save_arrangement
+from . import winmodecfg
 from .ext import EXT, EXT_DIR, EXT_ERRORS, EXT_TEMPLATE, _error_line, builtin_commands, ext_spec, reload_extensions, write_ext_support
 
 
 CONFIG_APP_ID = "local.win.config"
-PAGE_NAMES = ("shortcuts", "commands", "sets", "layouts")      # 設定の窓のページ（キー 1〜4 の順）
+PAGE_NAMES = ("shortcuts", "commands", "sets", "layouts", "winmode")      # 設定の窓のページ（キー 1〜4 の順。win mode は 5 番目で、前後のキーで行く）
 
 
 # 拡張のソースを開くエディタ。$VISUAL → $EDITOR → nvim の順（引数つきの指定も可。例: "nvim -p"）。
@@ -113,7 +114,8 @@ def run_config(page="shortcuts"):
             for key, title, icon in (("shortcuts", tr("ショートカット"), "input-keyboard-symbolic"),
                                      ("commands", tr("コマンド"), "utilities-terminal-symbolic"),
                                      ("sets", tr("セット"), "view-dual-symbolic"),
-                                     ("layouts", tr("型"), "view-grid-symbolic")):
+                                     ("layouts", tr("型"), "view-grid-symbolic"),
+                                     ("winmode", tr("win mode"), "input-keyboard-symbolic")):
                 box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18, margin_top=18, margin_bottom=24,
                               margin_start=18, margin_end=18)
                 clamp = Adw.Clamp(maximum_size=820, child=box)
@@ -331,6 +333,7 @@ def run_config(page="shortcuts"):
             self.build_commands()
             self.build_sets()
             self.build_layouts()
+            self.build_winmode()
             self.order_rows()
             self.apply_filter()                          # 作り直した行に、絞り込みと現在の行の印を付け直す
 
@@ -607,6 +610,83 @@ def run_config(page="shortcuts"):
                     continue
                 g3.add(self.shortcut_row(slug, e["name"] or slug, e["command"], e["binding"], e["name"], e["command"],
                                          deletable=True, editable=True))
+            box.append(g3)
+
+        def winmode_key_row(self, st, key, title, subtitle):
+            """win mode の直接のキー 1 つ分の行（dconf の拡張の設定を直接書く。拡張は、変わると再ログインなしで反映する）。"""
+            current = (st.get_strv(key) or [""])[0]
+
+            def set_(accel):
+                st.set_strv(key, [accel] if accel else [])
+                Gio.Settings.sync()
+                self.toast(tr("キーを解除しました") if not accel else tr("{0} に設定しました").format(accel_label(accel)))
+                self.refresh()
+
+            row = plain(Adw.ActionRow, title=title, subtitle=subtitle)
+            row.set_subtitle_lines(2)
+            change = lambda: self.capture_key(title, current, f"win-mode:{key}", set_)
+            btns = [self.key_label(current), self.button(tr("変更"), change)]
+            if current:
+                btns.append(self.icon_button("edit-clear-symbolic", lambda: set_(""), tr("キーを解除")))
+            row.add_suffix(self.suffix_box(*btns))
+            self.reg("winmode", row, default=change, delete=(lambda: set_("")) if current else None)
+            return row
+
+        def build_winmode(self):
+            box = self.pages["winmode"]
+            clear(box)
+            self.rows["winmode"] = []
+            intro = Gtk.Label(wrap=True, xalign=0, label=tr(
+                "win mode は、Super などのキーで入る、窓操作のモードです（GNOME Shell の拡張 win-mode）。"
+                "ここでの変更はすぐ保存され、再ログインなしで反映されます。"))
+            intro.add_css_class("dim-label")
+            box.append(intro)
+            st, problem = winmodecfg.open_settings()
+            if st is None:
+                msg = (tr("win mode の拡張が古く、この設定に対応していません。`./install.sh --extension win-mode` で入れ直して、再ログインしてください。")
+                       if problem == "old" else
+                       tr("win mode の拡張が入っていません。`./install.sh --extension win-mode` で入れて、再ログインし、`gnome-extensions enable win-mode@local` で有効にしてください。"))
+                note = Gtk.Label(wrap=True, xalign=0, label=msg, selectable=True)
+                note.add_css_class("warning")
+                box.append(note)
+                return
+            g1 = Adw.PreferencesGroup(title=tr("win mode への入り方"), description=tr(
+                "Super の単押しを使わなくても、専用のキーで入れます。両方を使うこともできます。"))
+            sw = plain(Adw.SwitchRow, title=tr("Super の単押しで win mode に入る"), subtitle=tr(
+                "オンにすると、Super の単押しは標準のアクティビティ画面を開かなくなります。オフなら、標準のままです。"))
+            sw.set_active(st.get_boolean("takeover-super"))
+            sw.set_subtitle_lines(2)
+
+            def on_takeover(_row, _p):
+                st.set_boolean("takeover-super", sw.get_active())
+                Gio.Settings.sync()
+                self.toast(tr("Super の単押しで win mode に入ります") if sw.get_active() else tr("Super の単押しは、標準のアクティビティ画面に戻りました"))
+
+            sw.connect("notify::active", on_takeover)
+            g1.add(sw)
+            self.reg("winmode", sw, default=lambda: sw.set_active(not sw.get_active()))
+            g1.add(self.winmode_key_row(st, "enter-mode", tr("win mode に入るキー"), tr("Super の単押しとは別の、専用のキーです（空なら使いません）")))
+            box.append(g1)
+            g2 = Adw.PreferencesGroup(title=tr("モードに入らず、直接使うキー"), description=tr("モードの外で、そのまま効くキーです。"))
+            for key, title, sub in winmodecfg.DIRECT_KEYS:
+                g2.add(self.winmode_key_row(st, key, title, sub))
+            box.append(g2)
+            g3 = Adw.PreferencesGroup(title=tr("モード中のキー"), description=tr(
+                "モードに入っている間の 1 キーごとの割り当てです。自分の分は、ファイルに 1 行ずつ書きます（モードに入るたびに読み直されます）。"))
+            row = plain(Adw.ActionRow, title=tr("自分の割り当て"), subtitle=winmodecfg.keys_file())
+            row.set_subtitle_lines(1)
+            edit = lambda: self.open_ext_source(winmodecfg.ensure_keys_file(), 1)
+            row.add_suffix(self.suffix_box(self.button(tr("編集"), edit)))
+            g3.add(row)
+            self.reg("winmode", row, default=edit)
+            base = winmodecfg.default_keys_file()
+            if base:
+                row2 = plain(Adw.ActionRow, title=tr("標準の割り当て（参照用）"), subtitle=base)
+                row2.set_subtitle_lines(1)
+                view = lambda: self.open_ext_source(base, 1)
+                row2.add_suffix(self.suffix_box(self.button(tr("開く"), view)))
+                g3.add(row2)
+                self.reg("winmode", row2, default=view)
             box.append(g3)
 
         def shortcut_form(self, slug):

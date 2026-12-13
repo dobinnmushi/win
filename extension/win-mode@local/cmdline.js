@@ -8,6 +8,7 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 import {ensureActorVisibleInScrollView} from 'resource:///org/gnome/shell/misc/animationUtils.js';
 import {commonPrefix, highlightMarkup, matchPositions, rank} from './fuzzy.js';
+import {runBareKeyShortcut} from './barekeys.js';
 
 const IDLE_SECONDS = 900;       // 補助プロセスを、使わなくなってから止めるまで（常駐させて、キー 1 回ごとの応答を数ミリ秒にする）
 const MAX_ROWS = 8;             // 候補の一覧に見せる行数（それ以上はスクロール）
@@ -343,6 +344,7 @@ export class CommandLine {
 
     _onKey(ev) {
         const sym = ev.get_key_symbol();
+        if (runBareKeyShortcut(sym)) return Clutter.EVENT_STOP;           // 変換・無変換など（モード中は GNOME のショートカットが止まるので、ここで実行する）
         const ctrl = !!(ev.get_state() & Clutter.ModifierType.CONTROL_MASK);
         const shift = !!(ev.get_state() & Clutter.ModifierType.SHIFT_MASK);
         switch (sym) {

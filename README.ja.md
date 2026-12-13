@@ -37,7 +37,7 @@ win undo                          # 直前の配置の前の状態に戻す
 | `send`・`desktop` | 窓を、割合を保って別のモニタへ。ワークスペースの切り替え（下の補助拡張が要ります）。 |
 | `undo` | 直前の操作が動かした窓の、位置・状態・ワークスペース・重なり順を元に戻します。 |
 | `pick`・`nav`・`prompt` | キーボードで選ぶ窓の一覧、上下左右のフォーカス移動、補完つきの 1 行コマンド入力。 |
-| `config` | ショートカット・コマンド・型・セットの設定の窓。 |
+| `config` | ショートカット・コマンド・型・セット・win mode の設定の窓。 |
 | `shortcuts` | GNOME のカスタムショートカットを TOML で管理: `export`、`apply [--dry-run] [--prune]`。 |
 | `stats` | 使用回数の集計（[プライバシー](#プライバシー)）。 |
 | 拡張 | 自分のコマンドを Python で書けます（`~/.config/win/ext/`）。API とエディタの補完つき。見本は `examples/` にあります。 |
@@ -78,6 +78,12 @@ win list                   # 窓の一覧が出れば導入できています
 `win shortcuts apply presets/super-alt.toml` で反映するか、欲しい項目を自分の `shortcuts.toml` にコピーしてください。
 `--dry-run` で、変わる内容を先に見られます。`apply` はファイルに書いた項目だけを変えます（`--prune` をつけると、
 ファイルにない `win-*` の項目も消します）。
+
+**win mode（任意）**: GNOME Shell の拡張 win-mode（`./install.sh --extension win-mode`、再ログイン、`gnome-extensions enable win-mode@local`）を入れると、
+vim のように、モードに入ってから 1 キーで窓を移る・並べる・操作できます。設計は `docs/win-mode-design.md`。
+上のショートカットと並べて使え、頼むまで何も変わりません。`win config` の「win mode」ページで、Super の単押しで入るか
+（既定はオフ。オフなら Super は標準のアクティビティ画面のままで、GNOME 標準の割り当ては奪いません）、専用の入口のキー、
+モードに入らず直接使うキー、モード中のキー（`~/.config/win/keys`）を設定できます。変更は再ログインなしで反映されます。
 
 ## プライバシー
 
