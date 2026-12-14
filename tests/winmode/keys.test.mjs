@@ -1,7 +1,7 @@
 // keys.js（キーの解釈・設定の読み込み）の単体試験。node tests/winmode/keys.test.mjs
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {buildKeymap, KeyEngine, parseSeq} from '../../extension/win-mode@local/keys.js';
+import {buildKeymap, helpRows, KeyEngine, parseSeq} from '../../extension/win-mode@local/keys.js';
 
 const defaults = fs.readFileSync(new URL('../../extension/win-mode@local/default-keys', import.meta.url), 'utf8');
 const mk = (...extra) => { const {map, errors} = buildKeymap(defaults, ...extra); return {eng: new KeyEngine(map), errors}; };
@@ -101,5 +101,26 @@ t('m 最小化・M 最大化・登録の入口', () => {
     assert.deepEqual(one(eng, ['g', 'n']).action.args, ['group', 'new']);
     assert.equal(one(eng, ['g', 'l']).action.text, 'win stack list');
     assert.equal(one(eng, ['g', 'g']).action.text, 'go first');            // g で始まる割り当てが増えても、gg は変わらない
+});
+t('f・F は札で選ぶ（f は抜ける・F は残る）', () => {
+    const {eng} = mk();
+    const f = one(eng, ['f']); assert.equal(f.action.verb, 'hint'); assert.deepEqual(f.action.args, []);
+    const F = one(eng, ['F']); assert.equal(F.action.verb, 'hint'); assert.deepEqual(F.action.args, ['stay']);
+});
+t('df は札で選んだ窓を閉じる（札は移動になれる）', () => {
+    const r = one(mk().eng, ['d', 'f']);
+    assert.equal(r.type, 'operate'); assert.equal(r.action.verb, 'close'); assert.equal(r.motion.verb, 'hint'); assert.equal(r.target, 'motion');
+});
+t('? の一覧で、f・F は「移る」に入る', () => {
+    const rows = helpRows(buildKeymap(defaults).map);
+    const f = rows.find(r => r.keys === 'f'); assert.equal(f.group, '移る');
+    assert.equal(rows.find(r => r.keys === 'F').group, '移る');
+});
+t('d のあとのクリック（takeOperator）は、その操作を返して入力を捨てる', () => {
+    const {eng} = mk();
+    assert.equal(eng.takeOperator(), null);
+    feedAll(eng, ['2', 'd']);
+    const r = eng.takeOperator(); assert.equal(r.action.verb, 'close'); assert.equal(r.count, 2); assert.equal(r.target, 'click');
+    assert.equal(eng.active, false); assert.equal(one(eng, ['j']).type, 'run');
 });
 console.log(`${n} 件 通過`);

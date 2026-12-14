@@ -11,11 +11,11 @@
 //   <動詞> <引数…>            ふつうの動作（例: focus left・go last・undo・exit・cancel・win max）
 //   operator <動詞>           操作（あとに移動を続けて、その先の窓に作用する。例: operator close → d の次に j で「下の窓を閉じる」）
 //   mark set | mark jump      次の 1 文字（印の名前）を受け取る動作
-// 移動になれる動作: focus <left|right|up|down|next|prev|last>・go <first|last|N>。操作のあとに続けられる。
+// 移動になれる動作: focus <left|right|up|down|next|prev|last>・go <first|last|N>・hint（札の文字で選ぶ。§15）。操作のあとに続けられる。
 // 数字は回数（3j）。操作の前後どちらにも付けられる（2dj・d2j）。操作のキーをもう一度（dd）で、今の窓に作用する。
 
 const SEP = '\u0001';
-const MOTION_VERBS = new Set(['focus', 'go']);
+const MOTION_VERBS = new Set(['focus', 'go', 'hint']);
 
 const SPECIAL = {
     Esc: 'Escape', Escape: 'Escape', Tab: 'Tab', CR: 'Return', Return: 'Return', Enter: 'Return',
@@ -54,6 +54,7 @@ const DOC = {
     'focus left': ['移る', '左の窓へ'], 'focus down': ['移る', '下の窓へ'], 'focus up': ['移る', '上の窓へ'], 'focus right': ['移る', '右の窓へ'],
     'focus next': ['移る', '次の窓へ（並びの順）'], 'focus prev': ['移る', '前の窓へ（並びの順）'], 'focus last': ['移る', '直前にいた窓へ'],
     'go first': ['移る', '最初の窓へ（3G は 3 番の窓）'], 'go last': ['移る', '最後の窓へ'],
+    'hint': ['移る', '窓に出る札の文字で選んで、モードを抜ける（df と札で、その窓を閉じる）'], 'hint stay': ['移る', '窓に出る札の文字で選ぶ（モードに残る）'],
     'win pick': ['移る', '窓を名前で絞り込んで選ぶ'], 'mark set': ['移る', '今の窓に印を付ける（続けて印の名前 1 文字）'], 'mark jump': ['移る', '印の窓へ飛ぶ（続けて印の名前 1 文字）'],
     'exit': ['決める・戻る', '今の窓に決めて、モードを抜ける'], 'cancel': ['決める・戻る', '元の窓に戻して、モードを抜ける'], 'undo': ['決める・戻る', '直前の操作を元に戻す（3u で 3 回）'], 'redo': ['決める・戻る', '元に戻した操作をやり直す'],
     'monitor next': ['モニタ', '操作の対象のモニタを切り替える'], 'monitor prev': ['モニタ', '操作の対象のモニタを前へ'],
@@ -204,6 +205,15 @@ export class KeyEngine {
         const keys = this.label;
         this.reset();
         return [{type: 'none', keys}];
+    }
+
+    // 操作（d など）を待っているところで、移動の代わりにマウスで窓を選んだとき（拡張がクリックで呼ぶ）。
+    // 待っている操作を返して、入力を捨てる。操作を待っていなければ null（入力はそのまま）。
+    takeOperator() {
+        if (!this.op) return null;
+        const r = {type: 'operate', action: this.op.action, count: this._total(), motion: null, target: 'click'};
+        this.reset();
+        return r;
     }
 
     _fire(entry, own) {
