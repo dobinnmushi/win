@@ -27,11 +27,15 @@ def mark_minimize(wid):
         pass
 
 
+# 呼ぶだけの D-Bus の窓口（プロパティも信号も使わない）。作るときの、プロパティの読み込みと信号の購読の往復を省く
+PROXY_FLAGS = Gio.DBusProxyFlags.DO_NOT_LOAD_PROPERTIES | Gio.DBusProxyFlags.DO_NOT_CONNECT_SIGNALS
+
+
 class WindowCalls:
     def __init__(self):
         try:
             self.proxy = Gio.DBusProxy.new_for_bus_sync(
-                Gio.BusType.SESSION, Gio.DBusProxyFlags.NONE, None,
+                Gio.BusType.SESSION, PROXY_FLAGS, None,
                 WC_NAME, WC_PATH, WC_IFACE, None)
         except GLib.Error as e:
             raise WinError(tr("GNOME Shell に接続できません: {0}").format(e.message))
@@ -64,11 +68,18 @@ class WindowCalls:
     @contextlib.contextmanager
     def snapshot(self):
         """この中では、窓の一覧と詳細を 1 回ずつしか尋ねない（読むだけの処理を、D-Bus の往復を減らして速くする。窓を動かす処理には使わない）。"""
-        self._memo = {}
+        self.memo_on()
         try:
             yield
         finally:
-            self._memo = None
+            self.memo_off()
+
+    def memo_on(self):
+        """snapshot と同じ（with で囲めない、長い処理の前半だけに使う）。窓を動かす前・新しい窓を待つ前に、必ず memo_off する。"""
+        self._memo = {}
+
+    def memo_off(self):
+        self._memo = None
 
     def rect(self, wid):
         r = json.loads(self.call("GetFrameRect", "u", wid)[0])

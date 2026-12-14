@@ -17,7 +17,8 @@ HELPER_MISSING = (tr("デスクトップの切り替えには、拡張 win-helpe
 def helper_call(method, fmt=None, *args):
     """win-helper@local の method を呼んで、戻り値を返す。拡張が読み込まれていなければ WinError。"""
     try:
-        proxy = Gio.DBusProxy.new_for_bus_sync(Gio.BusType.SESSION, Gio.DBusProxyFlags.NONE, None,
+        proxy = Gio.DBusProxy.new_for_bus_sync(Gio.BusType.SESSION,           # 呼ぶだけ（プロパティ・信号は使わないので、読み込みの往復を省く）
+                                               Gio.DBusProxyFlags.DO_NOT_LOAD_PROPERTIES | Gio.DBusProxyFlags.DO_NOT_CONNECT_SIGNALS, None,
                                                HELPER_NAME, HELPER_PATH, HELPER_IFACE, None)
         params = GLib.Variant(f"({fmt})", args) if fmt else None
         return proxy.call_sync(method, params, Gio.DBusCallFlags.NONE, 3000, None).unpack()

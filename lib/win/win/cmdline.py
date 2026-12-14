@@ -18,9 +18,11 @@ Python を起こす費用（約 0.3 秒）を、キー 1 回ごとに払わな�
 
 import difflib
 import json
+import queue
 import re
 import shlex
 import sys
+import threading
 
 from .appstate import extra_stacks, tile_stacks, window_places
 from .common import WinError
@@ -30,8 +32,9 @@ from .groups import load_groups
 from .i18n import tr
 from .layouts import compute_rects, resolve_layout
 from .lsp import WinLsp
+from . import placement
 from .prompt import SUBCOMMANDS, load_history, prompt_execute, suggest
-from .screen import _DEFAULT_SCREEN, all_screens, default_screen, load_config, screen_at, use_screen
+from .screen import _DEFAULT_SCREEN, all_screens, default_screen, find_screen, load_config, screen_at, use_screen
 from .sets import set_summary
 from .tilepick import app_commandline, list_apps
 from .usage import record
@@ -45,6 +48,7 @@ class CmdLine:
         self.wc = WindowCalls()
         self.win_ids = {}                         # 候補の挿入文字列 → 窓の ID（窓を指す候補の、画面でのプレビューに使う）
         self.monitor = None                       # 拡張が固定した基準のモニタの左上 (x, y)。None なら、前面の窓のいるモニタ
+        self.deferred = None                      # いま実行した layout が後回しにした確かめ（job(cancel)）。答えたあとに走らせる
 
     def refresh_windows(self):
         try:
@@ -87,22 +91,46 @@ class CmdLine:
             return {"kind": "error", "text": tr("知らない命令です: {0}").format(argv[0]) + (tr("（近い命令: {0}）").format(" ".join(near)) if near else "")}
         if via == "key" and argv:
             record(argv[0], via="key")
-        kind, text = prompt_execute(self.wc, line, settle=0)
+        defer = bool(argv) and argv[0] == "layout"    # 打った layout だけ（セット・登録コマンドの中の layout は、続く配置と食い違わないよう、これまでどおり待つ）
+        if defer:
+            placement.DEFER_POST_CHECK = self._keep_deferred
+        try:
+            kind, text = prompt_execute(self.wc, line, settle=0)
+        finally:
+            placement.DEFER_POST_CHECK = None
         text = text or ""
         if kind == "error" and text.startswith("usage:"):           # 引数の誤り: usage の行は省き、理由の行だけ
             text = re.sub(r"^.*?error: ", "", text.strip().splitlines()[-1])
         return {"kind": kind, "text": text}
 
+    def _keep_deferred(self, job):
+        self.deferred = job
+
     # ---- 窓の並び・一覧 ----
 
-    def slots(self):
-        with self.wc.snapshot():
-            screen = default_screen()
-            stacks = tile_stacks(self.wc, screen)
-            extras = extra_stacks(self.wc, stacks, screen)
-            focus = next((w["id"] for w in normal_windows(self.wc) if w.get("focus")), None)
+    def slots(self, wc=None, screen=None):
+        """wc・screen を渡すと、それを使う（命令の実行中に、別のスレッドから答えるとき。基準のモニタの共有の値を書き換えない）。"""
+        wc = wc or self.wc
+        with wc.snapshot():
+            screen = screen or default_screen()
+            stacks = tile_stacks(wc, screen)
+            extras = extra_stacks(wc, stacks, screen)
+            focus = next((w["id"] for w in normal_windows(wc) if w.get("focus")), None)
         pack = lambda sts: [{"index": st["index"], "rect": list(st["rect"]), "layers": [w["id"] for w in st["layers"]], "top": st["top"]} for st in sts]
         return {"tiles": pack(stacks), "extras": pack(extras), "focus": focus, "base": {"name": screen.name, "rect": list(screen.rect)}}
+
+    def slots_during_run(self):
+        """命令（run）の実行中に頼まれた slots に、実行を待たずに答える。命令のほうとは別の D-Bus の窓口を使い、
+        基準のモニタも共有の値（_DEFAULT_SCREEN）を使わず、ここで決める（実行中の命令の基準を変えないため）。"""
+        if getattr(self, "_rwc", None) is None:
+            self._rwc = WindowCalls()
+        screen = None
+        if self.monitor is not None:
+            try:
+                screen = screen_at(*self.monitor)
+            except WinError:
+                screen = None
+        return self.slots(self._rwc, screen or find_screen())
 
     def monitors(self):
         return {"monitors": [{"name": s.name, "rect": list(s.rect), "primary": s.primary} for s in all_screens()]}
@@ -212,20 +240,101 @@ class CmdLine:
         return {"error": f"知らない依頼です: {op}"}
 
 
+# 命令（run）の実行中でも、待たずに答える依頼。拡張は、命令の実行中に窓が動いて落ち着くたびに slots を頼んで描き直す
+# （窓を置き終えてからの確かめの待ち・起動した窓の見張りが終わるのを待たずに、画面の枠が窓に付いていく）。
+READ_DURING_RUN = ("slots",)
+
+
+# 窓を動かさない命令。これ以外の命令（知らない語・拡張の命令も）は、layout が後回しにした確かめを止めてから実行する
+# （確かめが、直後の命令で動かした窓を、layout の枠へ戻さないように）。
+KEEPS_POSITIONS = frozenset(("list", "slots", "layouts", "focus", "nav", "stats", "help", "desktop", "pick", "config", "shortcuts", "lsp"))
+
+
+def moves_windows(line):
+    try:
+        argv = shlex.split(line)
+    except ValueError:
+        return True
+    argv = argv[1:] if argv and argv[0] == "win" else argv
+    return bool(argv) and argv[0] not in KEEPS_POSITIONS
+
+
 def run_cmdline():
     sys.argv = sys.argv[:1]                   # cli.main は sys.argv の先頭を見て _cmdline などへ振り分けるので、命令を中で実行するとき入れ子にならないよう外す
     cl = CmdLine()
+    out = sys.stdout                          # 命令の実行中は sys.stdout が出力の取り込みに差し替わるので、答えはここへ書く
+    wlock = threading.Lock()
+    jobs = queue.Queue()                      # 依頼は、これまでどおり 1 つずつ、来た順に処理する（別のスレッドで）
+    running = threading.Event()               # いま run を実行中か
+
+    def answer(req, fn):
+        try:
+            res = fn()
+        except Exception as e:                    # 1 つの依頼の失敗で止まらない
+            res = {"error": f"{type(e).__name__}: {e}"}
+        res["id"] = req.get("id")
+        with wlock:
+            out.write(json.dumps(res, ensure_ascii=False) + "\n")
+            out.flush()
+
+    checking = [None, None]                   # 後回しにした確かめ: [スレッド, 止める合図]
+
+    def stop_checking():
+        th, cancel = checking
+        if th is not None:
+            cancel.set()
+            th.join()
+            checking[:] = [None, None]
+
+    def start_checking(job):
+        def body():
+            try:
+                job(cancel)
+            except Exception:                         # 確かめの失敗（窓が閉じたなど）は、知らせる先がないので捨てる
+                pass
+        cancel = threading.Event()
+        th = threading.Thread(target=body, daemon=True)
+        checking[:] = [th, cancel]
+        th.start()
+
+    def worker():
+        while True:
+            req = jobs.get()
+            if req is None:
+                th = checking[0]
+                if th is not None:
+                    th.join()                     # 終わる前に、残りの確かめは最後まで行う
+                return
+            if req.get("op") == "run":
+                if moves_windows(req.get("line", "")):
+                    stop_checking()
+                running.set()
+            try:
+                answer(req, lambda: cl.handle(req))
+            finally:
+                running.clear()
+                if cl.deferred is not None:
+                    job, cl.deferred = cl.deferred, None
+                    start_checking(job)
+
+    th = threading.Thread(target=worker, daemon=True)
+    th.start()
     for raw in sys.stdin:
         raw = raw.strip()
         if not raw:
             continue
-        req = {}
         try:
             req = json.loads(raw)
-            res = cl.handle(req)
-        except Exception as e:                    # 1 つの依頼の失敗で止まらない
-            res = {"error": f"{type(e).__name__}: {e}"}
-        res["id"] = req.get("id")
-        sys.stdout.write(json.dumps(res, ensure_ascii=False) + "\n")
-        sys.stdout.flush()
+        except ValueError as e:
+            answer({}, lambda e=e: {"error": f"{type(e).__name__}: {e}"})
+            continue
+        if not isinstance(req, dict):
+            answer({}, lambda: {"error": "依頼は JSON のオブジェクトにしてください"})
+            continue
+        if req.get("op") in READ_DURING_RUN and running.is_set():
+            answer(req, cl.slots_during_run)
+        else:
+            jobs.put(req)
+    jobs.put(None)
+    th.join()
     return 0

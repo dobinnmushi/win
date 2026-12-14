@@ -12,8 +12,8 @@ from .i18n import tr
 def display_state():
     """(物理モニタの一覧, 論理モニタの一覧)。"""
     try:
-        p = Gio.DBusProxy.new_for_bus_sync(
-            Gio.BusType.SESSION, Gio.DBusProxyFlags.NONE, None,
+        p = Gio.DBusProxy.new_for_bus_sync(           # 呼ぶだけ（プロパティ・信号は使わないので、読み込みの往復を省く）
+            Gio.BusType.SESSION, Gio.DBusProxyFlags.DO_NOT_LOAD_PROPERTIES | Gio.DBusProxyFlags.DO_NOT_CONNECT_SIGNALS, None,
             "org.gnome.Mutter.DisplayConfig", "/org/gnome/Mutter/DisplayConfig",
             "org.gnome.Mutter.DisplayConfig", None)
         _serial, monitors, logical, _props = p.call_sync(
