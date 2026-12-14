@@ -19,7 +19,7 @@ import {CommandLine, Helper} from './cmdline.js';
 import {Picker} from './picker.js';
 import {runBareKeyShortcut} from './barekeys.js';
 import * as Background from 'resource:///org/gnome/shell/ui/background.js';
-import {ensureApps, quote, routeNative} from './flows.js';
+import {ensureApps, nativeFlow, quote, routeNative} from './flows.js';
 
 const SHRINK = 0.95;       // 窓を縮める割合（左上を基準に縮める）
 const LAYER_SCALE = 0.92;  // 画面全体を縮める割合（基準のモニタの中心に向けて。窓や影が、隣のモニタへはみ出さないように）
@@ -67,12 +67,14 @@ export default class WinMode extends Extension {
         this._overlayId = 0;
         this._applyTakeover();
         this._takeId = this._settings.connect('changed::takeover-super', () => this._applyTakeover());
-        // 直接のショートカット（モードの外で効く。割り当ては dconf の org.gnome.shell.extensions.win-mode で変えられる）
-        const bind = (name, fn) => Main.wm.addKeybinding(name, this._settings, Meta.KeyBindingFlags.NONE, Shell.ActionMode.NORMAL, fn);
-        bind('enter-mode', () => this._toggle());
-        bind('open-cmdline', () => { this._enter(); if (this._cmd) this._cmd.open(''); });
-        bind('nav-next', () => this._navDirect('nav next'));
-        bind('nav-prev', () => this._navDirect('nav prev'));
+        // モードの外で効くキー（設定 shortcuts の「キー → win の命令」の表）。表が変わると、再ログインなしで登録し直す
+        this._grabs = new Map();
+        this._accelId = global.display.connect('accelerator-activated', (_d, action) => {
+            const cmd = this._grabs.get(action);
+            if (cmd) this._runShortcut(cmd);
+        });
+        this._grabShortcuts();
+        this._shortcutsId = this._settings.connect('changed::shortcuts', () => this._grabShortcuts());
         this._defaultKeys = readText(GLib.build_filenamev([this.path, 'default-keys']));
         this._cache = null;
         this._helper = new Helper();
@@ -87,7 +89,9 @@ export default class WinMode extends Extension {
         for (const id of [this._warmId, this._checkId]) if (id) GLib.source_remove(id);
         this._warmId = this._checkId = 0;
         if (this._minId) { global.window_manager.disconnect(this._minId); this._minId = 0; }
-        for (const n of ['enter-mode', 'open-cmdline', 'nav-next', 'nav-prev']) Main.wm.removeKeybinding(n);
+        this._ungrabShortcuts();
+        global.display.disconnect(this._accelId);
+        this._settings.disconnect(this._shortcutsId);
         this._settings.disconnect(this._takeId);
         this._takeover(false);
         this._settings = null;
@@ -111,11 +115,53 @@ export default class WinMode extends Extension {
         }
     }
 
-    // モードに入らずに、窓を次・前へ（常駐の補助プロセスで実行するので、Python の起動を待たない）
-    _navDirect(line) {
+    // ---- モードの外で効くキー ----
+
+    _grabShortcuts() {
+        this._ungrabShortcuts();
+        for (const [accel, cmd] of this._settings.get_value('shortcuts').deepUnpack()) {
+            const action = global.display.grab_accelerator(accel, Meta.KeyBindingFlags.NONE);
+            if (action === Meta.KeyBindingAction.NONE) {          // 形式の誤りか、ほかがすでに使っている
+                console.warn(`win-mode: キー ${accel} を登録できません（${cmd}）`);
+                continue;
+            }
+            Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action), Shell.ActionMode.NORMAL);
+            this._grabs.set(action, cmd);
+        }
+    }
+
+    _ungrabShortcuts() {
+        for (const action of this._grabs.keys()) {
+            global.display.ungrab_accelerator(action);
+            Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action), Shell.ActionMode.NONE);
+        }
+        this._grabs.clear();
+    }
+
+    // キーに付いた win の命令を実行する。モードの操作は拡張の中で、小窓を開く命令は win を起動して（GNOME のショートカットと同じ）、
+    // ほかは常駐の補助プロセスで実行する（win の起動を待たない）。
+    _runShortcut(cmd) {
+        let argv;
+        try { [, argv] = GLib.shell_parse_argv(cmd); } catch (e) { console.error(`win-mode: ${cmd}: ${e.message}`); return; }
+        if (argv[0] !== 'win' || argv.length < 2) { console.error(`win-mode: win の命令ではありません: ${cmd}`); return; }
+        const args = argv.slice(1);
+        if (args[0] === 'mode') {
+            if (args[1] === ':') { this._enter(); if (this._cmd) this._cmd.open(''); } else this._toggle();
+            return;
+        }
         if (this._root) return;
-        this._helper.request({op: 'run', line}).then(r => {
-            if (r.kind === 'error') console.error(`win-mode: ${line}: ${r.text}`);
+        if (GUI_COMMANDS.has(args[0]) || nativeFlow(args)) {
+            try {
+                const launcher = new Gio.SubprocessLauncher({flags: Gio.SubprocessFlags.NONE});
+                launcher.setenv('WIN_VIA', 'key', true);          // 使用の記録で「キー経由」に数える
+                launcher.spawnv([GLib.getenv('WIN_BIN') || 'win', ...args]);
+            } catch (e) {
+                console.error(`win-mode: ${cmd}: ${e.message}`);
+            }
+            return;
+        }
+        this._helper.request({op: 'run', line: cmd, via: 'key'}).then(r => {
+            if (r.kind === 'error') console.error(`win-mode: ${cmd}: ${r.text}`);
         }).catch(e => console.error(`win-mode: ${e.message}`));
     }
 

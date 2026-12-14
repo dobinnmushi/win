@@ -1,5 +1,7 @@
 // win-mode の試験の運転役。有効にした十数秒後に、仮想キーボードで Super 単押しからキー列（$WINMODE_TEST_KEYS）を押し、
-// 押すたびに前面の窓の位置を $WINMODE_TEST_OUT へ書く。キー列の特別な語: Super（単押し）・SHOT（画面を $WINMODE_TEST_SHOT へ撮る）。
+// 押すたびに前面の窓の位置を $WINMODE_TEST_OUT へ書く。キー列の特別な語: Super（単押し）・SHOT（画面を $WINMODE_TEST_SHOT へ撮る）・
+// SHOT:名前・CLICK:x,y（左クリック）・TYPE:文字列・WA-x（Super+Alt+x）・W-x（Super+x）・C-x（Ctrl+x）・TAKEOVER-ON/OFF（乗っ取りの切り替え）・
+// ADD-ALT-N（キーの表に 1 件足す）。押し始めは、有効にしてから WINMODE_TEST_DELAY 秒後（既定 14）。
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -23,12 +25,14 @@ const where = () => {
 
 export default class extends Extension {
     enable() {
-        this._t = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 14, () => { this._run(); return GLib.SOURCE_REMOVE; });
+        this._t = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, Number(GLib.getenv('WINMODE_TEST_DELAY') || 14), () => { this._run(); return GLib.SOURCE_REMOVE; });
     }
     disable() { if (this._t) GLib.source_remove(this._t); }
 
     _run() {
         const dev = Clutter.get_default_backend().get_default_seat().create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+        const ptr = Clutter.get_default_backend().get_default_seat().create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);    // CLICK 用（使うたびに作ると、届かない）
+        ptr.notify_absolute_motion(GLib.get_monotonic_time(), 1, 1);
         const down = k => dev.notify_keyval(GLib.get_monotonic_time(), k, Clutter.KeyState.PRESSED);
         const up = k => dev.notify_keyval(GLib.get_monotonic_time(), k, Clutter.KeyState.RELEASED);
         const keys = (GLib.getenv('WINMODE_TEST_KEYS') || 'Escape').split(' ');
@@ -37,9 +41,11 @@ export default class extends Extension {
         const at = (f) => { GLib.timeout_add(GLib.PRIORITY_DEFAULT, t, () => { f(); return GLib.SOURCE_REMOVE; }); };
         const step = (name) => {
             at(() => {
-                if (name === 'SHOT') {
+                if (name === 'SHOT' || name.startsWith('SHOT:')) {      // SHOT:名前 は、$WINMODE_TEST_SHOT と同じ場所の shot-名前.png へ
                     const st = new Shell.Screenshot();
-                    const stream = Gio.File.new_for_path(GLib.getenv('WINMODE_TEST_SHOT')).replace(null, false, Gio.FileCreateFlags.NONE, null);
+                    const base = GLib.getenv('WINMODE_TEST_SHOT');
+                    const path = name === 'SHOT' ? base : `${GLib.path_get_dirname(base)}/shot-${name.slice(5)}.png`;
+                    const stream = Gio.File.new_for_path(path).replace(null, false, Gio.FileCreateFlags.NONE, null);
                     st.screenshot(false, stream, (o, res) => { try { st.screenshot_finish(res); } catch (e) { log(`screenshot failed: ${e.message}`); } stream.close(null); });
                     return;
                 }
@@ -50,6 +56,32 @@ export default class extends Extension {
                 }
                 if (name === 'TAKEOVER-ON' || name === 'TAKEOVER-OFF') {      // 乗っ取りの設定を、動いている途中で切り替える
                     Main.extensionManager.lookup('win-mode@local').stateObj._settings.set_boolean('takeover-super', name === 'TAKEOVER-ON');
+                    return;
+                }
+                if (name.startsWith('CLICK:')) {           // CLICK:x,y: 仮想のマウスで、論理座標 (x, y) を左クリック
+                    const [x, y] = name.slice(6).split(',').map(Number);
+                    ptr.notify_absolute_motion(GLib.get_monotonic_time(), x, y);
+                    GLib.timeout_add(GLib.PRIORITY_DEFAULT, 120, () => {
+                        ptr.notify_button(GLib.get_monotonic_time(), Clutter.BUTTON_PRIMARY, Clutter.ButtonState.PRESSED);
+                        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 80, () => {
+                            ptr.notify_button(GLib.get_monotonic_time(), Clutter.BUTTON_PRIMARY, Clutter.ButtonState.RELEASED);
+                            return GLib.SOURCE_REMOVE;
+                        });
+                        return GLib.SOURCE_REMOVE;
+                    });
+                    return;
+                }
+                if (name.startsWith('TYPE:')) {            // TYPE:文字列: 1 文字ずつ打つ（_ は空白）
+                    for (const ch of name.slice(5).replace(/_/g, ' ')) {
+                        const k = Clutter.unicode_to_keysym(ch.codePointAt(0));
+                        down(k); up(k);
+                    }
+                    return;
+                }
+                if (name === 'ADD-ALT-N') {                // 動いている途中で、表に Super+Alt+N → win nav next を足す（登録し直しの試験）
+                    const st = Main.extensionManager.lookup('win-mode@local').stateObj._settings;
+                    const cur = st.get_value('shortcuts').deepUnpack();
+                    st.set_value('shortcuts', new GLib.Variant('a(ss)', [...cur, ['<Super><Alt>n', 'win nav next']]));
                     return;
                 }
                 if (name.startsWith('W-')) {               // W-i など: Super を押しながら

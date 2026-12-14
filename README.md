@@ -39,7 +39,7 @@ The interface (dialogs, messages, `--help`) is available in **English and Japane
 | `undo` | Restore the position, state, workspace and stacking order of the windows the last operation moved. |
 | `pick`, `nav`, `prompt` | Keyboard-driven window picker, directional focus, and a one-line command box with completion. |
 | `config` | A settings window for shortcuts, commands, layouts and sets. |
-| `shortcuts` | Keep your GNOME custom shortcuts in a TOML file: `export`, `apply [--dry-run] [--prune]`. |
+| `shortcuts` | Keep your key bindings in a TOML file: `list`, `export`, `apply [--dry-run] [--prune]`, `move` (move win keys kept in GNOME into the win mode extension). |
 | `stats` | Local usage counts (see [Privacy](#privacy)). |
 | Extensions | Write your own commands in Python (`~/.config/win/ext/`), with an API and editor completion. Samples are in `examples/`. |
 
@@ -70,23 +70,30 @@ Files live in `~/.config/win/` and are all optional. They can be symlinks into y
 
 | File | Content |
 |---|---|
-| `shortcuts.toml` | GNOME custom shortcuts, applied with `win shortcuts apply`. Create it from your current ones with `win shortcuts export ~/.config/win/shortcuts.toml`. |
+| `shortcuts.toml` | Key bindings, applied with `win shortcuts apply`. Create it from your current ones with `win shortcuts export ~/.config/win/shortcuts.toml`. |
 | `commands.toml`, `sets.toml` | Registered commands and saved arrangements (written by `win config` and `win save`). |
 | `apps.toml` | Per-application settings. `[app.NAME] new_window = ["--new-window"]` adds arguments when launching `NAME` without arguments would not open a new window. |
 | `ext/` | Your own commands written in Python. |
 
-**Keyboard shortcuts.** win assigns none by itself. `presets/super-alt.toml` is a ready-made set using
-`Super+Alt+letter` (29 entries); apply it with `win shortcuts apply presets/super-alt.toml`, or copy the
-entries you want into your own `shortcuts.toml`. `--dry-run` shows what would change; `win shortcuts apply`
-only touches the entries listed in the file (plus `--prune`, which removes `win-*` entries not in it).
+**Keyboard shortcuts.** On the **Shortcuts** page of `win config`, each action can have any number of keys, added and
+removed per key (you can also bind commands that are not listed, and commands other than win). win decides where a key
+is stored from the kind of action: win commands go to the win mode extension (below), which runs them in its resident
+helper process, so they do not wait for win to start (about 48 ms for one `win nav next`, against about 243 ms when win is
+started each time). Other commands, and win commands when the extension is missing, go to GNOME custom shortcuts. Win keys
+stored in GNOME by older versions can be moved with **Move to the extension** at the top of the page, or `win shortcuts move`.
+
+Apart from the extension's three defaults (`Super+I`, `Super+J`, `Super+K`), win assigns no keys by itself.
+`presets/super-alt.toml` is a ready-made set using `Super+Alt+letter` (29 entries); apply it with
+`win shortcuts apply presets/super-alt.toml`, or copy the entries you want into your own `shortcuts.toml`. `--dry-run`
+shows what would change; `win shortcuts apply` only touches the entries listed in the file (plus `--prune`, which removes
+win bindings not in it; GNOME shortcuts for other commands are kept).
 
 **win mode (optional).** A GNOME Shell extension (`./install.sh --extension win-mode`, then log out and in and
 `gnome-extensions enable win-mode@local`) adds a vim-like window-control mode: enter it, then move, arrange and
 operate on windows with single keys. Design: `docs/win-mode-design.md` (Japanese).
-It sits next to the shortcuts above and changes nothing until you ask. In `win config`, the **win mode** page sets:
-whether a single press of Super enters the mode (off by default: Super keeps opening the Activities overview, and
-the standard GNOME bindings are untouched), a dedicated key to enter it, the few keys that work without entering it,
-and the keys inside the mode (`~/.config/win/keys`). Changes apply without logging out.
+It changes nothing until you ask. Keys that enter the mode (a tap of Super is one of the choices; it is off by default, so
+Super keeps opening the Activities overview) and keys that work outside the mode are set on the **Shortcuts** page; keys
+inside the mode (`~/.config/win/keys`) are on the **win mode** page. Changes apply without logging out.
 
 ## Privacy
 

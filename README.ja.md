@@ -38,7 +38,7 @@ win undo                          # 直前の配置の前の状態に戻す
 | `undo` | 直前の操作が動かした窓の、位置・状態・ワークスペース・重なり順を元に戻します。 |
 | `pick`・`nav`・`prompt` | キーボードで選ぶ窓の一覧、上下左右のフォーカス移動、補完つきの 1 行コマンド入力。 |
 | `config` | ショートカット・コマンド・型・セット・win mode の設定の窓。 |
-| `shortcuts` | GNOME のカスタムショートカットを TOML で管理: `export`、`apply [--dry-run] [--prune]`。 |
+| `shortcuts` | キーの割り当てを TOML で管理: `list`、`export`、`apply [--dry-run] [--prune]`、`move`（GNOME に書かれた win のキーを win mode の拡張へ移す）。 |
 | `stats` | 使用回数の集計（[プライバシー](#プライバシー)）。 |
 | 拡張 | 自分のコマンドを Python で書けます（`~/.config/win/ext/`）。API とエディタの補完つき。見本は `examples/` にあります。 |
 
@@ -69,21 +69,27 @@ win list                   # 窓の一覧が出れば導入できています
 
 | ファイル | 内容 |
 |---|---|
-| `shortcuts.toml` | GNOME のカスタムショートカット（`win shortcuts apply` で反映）。いまの割り当てから作るには `win shortcuts export ~/.config/win/shortcuts.toml`。 |
+| `shortcuts.toml` | キーの割り当て（`win shortcuts apply` で反映）。いまの割り当てから作るには `win shortcuts export ~/.config/win/shortcuts.toml`。 |
 | `commands.toml`・`sets.toml` | 登録したコマンドと保存した並び（`win config`・`win save` が書きます）。 |
 | `apps.toml` | アプリごとの設定。`[app.名前] new_window = ["--new-window"]` で、引数なしの起動では新しい窓が出ないアプリに、足す引数を指定します。 |
 | `ext/` | Python で書いた自分のコマンド。 |
 
-**ショートカット**: win 自身は何も割り当てません。`presets/super-alt.toml` は `Super+Alt+文字` の既成の一式（29 項目）です。
-`win shortcuts apply presets/super-alt.toml` で反映するか、欲しい項目を自分の `shortcuts.toml` にコピーしてください。
-`--dry-run` で、変わる内容を先に見られます。`apply` はファイルに書いた項目だけを変えます（`--prune` をつけると、
-ファイルにない `win-*` の項目も消します）。
+**ショートカット**: `win config` の「ショートカット」ページで、操作ごとにキーをいくつでも付け外しします（一覧にない命令や、
+win 以外のコマンドにも付けられます）。キーの書き先は、win が操作の種類で決めます。win の命令は win mode の拡張（下）へ書き、
+拡張が常駐の補助プロセスで実行するので、win の起動を待ちません（`win nav next` 1 回で約 48ms。毎回起動すると約 243ms）。
+win 以外のコマンドと、拡張がないときの win の命令は、GNOME のカスタムショートカットへ書きます。
+以前の版で GNOME に書いた win のキーは、ページ上部の「拡張へ移す」か `win shortcuts move` で移せます。
+
+win 自身は、拡張の標準の 3 つ（`Super+I`・`Super+J`・`Super+K`）のほかは割り当てません。`presets/super-alt.toml` は
+`Super+Alt+文字` の既成の一式（29 項目）です。`win shortcuts apply presets/super-alt.toml` で反映するか、欲しい項目を
+自分の `shortcuts.toml` にコピーしてください。`--dry-run` で、変わる内容を先に見られます。`apply` はファイルに書いた項目
+だけを変えます（`--prune` をつけると、ファイルにない win の割り当ても消します。win 以外の GNOME のショートカットは消しません）。
 
 **win mode（任意）**: GNOME Shell の拡張 win-mode（`./install.sh --extension win-mode`、再ログイン、`gnome-extensions enable win-mode@local`）を入れると、
 vim のように、モードに入ってから 1 キーで窓を移る・並べる・操作できます。設計は `docs/win-mode-design.md`。
-上のショートカットと並べて使え、頼むまで何も変わりません。`win config` の「win mode」ページで、Super の単押しで入るか
-（既定はオフ。オフなら Super は標準のアクティビティ画面のままで、GNOME 標準の割り当ては奪いません）、専用の入口のキー、
-モードに入らず直接使うキー、モード中のキー（`~/.config/win/keys`）を設定できます。変更は再ログインなしで反映されます。
+頼むまで何も変わりません。モードに入るキー（Super の単押しも、キーの 1 つとして選べます。既定はオフで、オフなら Super は
+標準のアクティビティ画面のまま）と、モードの外で使うキーは「ショートカット」ページで、モード中のキー（`~/.config/win/keys`）は
+「win mode」ページで設定します。変更は再ログインなしで反映されます。
 
 ## プライバシー
 

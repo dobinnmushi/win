@@ -63,7 +63,7 @@ From the user's point of view, these are the same kind of "operation" even thoug
 | Command | `commands.toml` | Registered win commands and shell commands |
 | Set | `sets.toml` | Saved arrangements of windows |
 
-- The settings window's shortcut page is organized **by purpose, not by kind** (choose and move between windows / arrange and place windows / saved arrangements / commands / other), and the kind is shown by a mark at the left of each row. An extension can choose its group with `@command(group="…")`.
+- The settings window's shortcut page is a list of **action → keys (any number)**. Only actions that have keys are shown, grouped **by purpose, not by kind** (win mode / choose and move between windows / arrange and place windows / saved arrangements / commands / other / not win). Any action can get a key, and removing its last key removes the row. The table of common actions (`shortcuts.CATALOG`) supplies display names, groups and the candidates of "+ Add"; it does not pin rows. An extension can choose its group with `@command(group="…")`. Where a key is stored (the win mode extension or GNOME) is not shown as separate sections (`docs/win-mode-design.md` §14).
 - **Make it built-in:** things that depend directly on win's internal parts (dialogs, screens, deriving the arrangement), and foundations for other operations (`place`, `layout`, `set`, `pick`, `nav`, `focus`).
 - **Make it an extension:** "combinations" that can be written with only the public functions of `winapi` (`swap`, `merge`, `split`).
 - **Make it an alias:** something that only fixes the arguments of an existing operation has no implementation of its own (`here` is `place 0`).

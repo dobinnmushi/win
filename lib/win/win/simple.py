@@ -163,8 +163,8 @@ def cmd_stats(args):
 
 
 def cmd_shortcuts(args):
-    """ショートカットの宣言的な設定。export（いまの割り当てを shortcuts.toml の形で出す）・apply（ファイルを GNOME に反映）・list。"""
-    from .shortcuts import SHORTCUTS_FILE, apply_shortcuts, export_shortcuts, kb_list, portable_command
+    """ショートカット（キーの割り当て）。list・export（shortcuts.toml の形で出す）・apply（ファイルを反映）・move（GNOME → win mode の拡張）。"""
+    from .shortcuts import SHORTCUTS_FILE, accel_label, apply_shortcuts, bindings, export_shortcuts, mode_settings, move_to_mode
     act, path = args.action, args.file
     if act == "export":
         text = export_shortcuts()
@@ -181,8 +181,14 @@ def cmd_shortcuts(args):
             print((tr("（反映しない）") if args.dry_run else "") + c)
         print(tr("{0}: {1} 件（ファイル: {2}）").format((tr('変更の予定') if args.dry_run else tr('変更')), len(changes), (path or SHORTCUTS_FILE)))
         return 0
-    for e in kb_list():
-        print(f"{e['binding']:28s} {portable_command(e['command'])}")
+    if act == "move":
+        if mode_settings() is None:
+            raise WinError(tr("win mode の拡張が入っていない（または古い）ので、移せません"))
+        print(tr("移しました: {0} 件").format(move_to_mode()))
+        return 0
+    where = {"mode": "win mode", "gnome": "GNOME", "tap": "win mode"}
+    for b in sorted(bindings(), key=lambda b: (b["command"], b["accel"])):
+        print(f"{accel_label(b['accel']):28s} {where[b['store']]:9s} {b['command']}")
     return 0
 
 

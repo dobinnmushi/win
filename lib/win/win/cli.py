@@ -172,11 +172,11 @@ def build_parser():
     p.add_argument("args", nargs="*", help=tr("動作の引数（名前・窓の指定・タイルの番号）。名前を省くと、前面の窓の属するグループ"))
     p.set_defaults(fn=cmd_group)
 
-    p = sub.add_parser("shortcuts", help=tr("ショートカットの宣言的な設定（export で割り当てをファイルに書き出し、apply でファイルを GNOME に反映。list で一覧）"))
-    p.add_argument("action", nargs="?", default="list", choices=["list", "export", "apply"], help=tr("list（既定）・export・apply"))
+    p = sub.add_parser("shortcuts", help=tr("ショートカット（キーの割り当て）。list で一覧、export でファイルに書き出し、apply でファイルを反映、move で GNOME に書かれた win のキーを win mode の拡張へ移す"))
+    p.add_argument("action", nargs="?", default="list", choices=["list", "export", "apply", "move"], help=tr("list（既定）・export・apply・move"))
     p.add_argument("file", nargs="?", help=tr("shortcuts.toml のパス（apply の既定は ~/.config/win/shortcuts.toml。export は省くと標準出力）"))
     p.add_argument("-n", "--dry-run", action="store_true", help=tr("apply: 反映せず、変える内容だけ表示"))
-    p.add_argument("--prune", action="store_true", help=tr("apply: ファイルにない win-* の項目を消す（それ以外は消さない）"))
+    p.add_argument("--prune", action="store_true", help=tr("apply: ファイルにない win の割り当てを消す（win 以外の GNOME のショートカットは消さない）"))
     p.set_defaults(fn=cmd_shortcuts)
 
     p = sub.add_parser("send", help=tr("前面の窓を、別のモニタへ送る（位置と大きさの割合を保つ。next・prev・primary・モニタ名）"))

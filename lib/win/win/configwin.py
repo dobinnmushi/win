@@ -1,14 +1,12 @@
 """設定の窓（win config）。"""
 
 import gi
-import hashlib
 import os
 import shlex
 import shutil
 import subprocess
 import sys
 import threading
-import time
 import tomllib
 from gi.repository import GLib
 from gi.repository import GObject
@@ -19,7 +17,10 @@ from .i18n import tr
 from .keymap import ACTIONS, GROUPS, LABELS, display, keys_for, parse, tip_for
 from .screen import load_config
 from .layouts import compute_rects
-from .shortcuts import ACTION_GROUPS, G_CMD, G_MOVE, G_OTHER, G_SET, JP_KEYS, WIN_ACTIONS, WIN_BIN, accel_conflicts, accel_label, accel_norm, accel_note, accel_parse, command_slug, ext_slug, kb_list, kb_remove, kb_set, scan_accelerators, set_slug
+from .shortcuts import (ACTION_GROUPS, CATALOG, G_CMD, G_NONWIN, G_OTHER, G_SET, JP_KEYS, MODE_ONLY, SUPER_TAP, WIN_BIN, accel_conflicts,
+                        accel_label, accel_norm, accel_note, accel_parse, add_binding, bindings, gnome_win_bindings, is_win_command,
+                        move_to_mode, norm_command, remove_binding, remove_command, rename_command, set_name,
+                        scan_accelerators)
 from .dbus import WindowCalls, normal_windows, selector_for
 from .store import SETS, check_win_line, describe_command, load_commands, load_sets, save_commands, save_sets, signature_markup, win_lines, write_toml
 from .sets import set_summary
@@ -102,7 +103,9 @@ def run_config(page="shortcuts"):
             css.load_from_string(".tile-box { border: 1px solid alpha(currentColor, .4); border-radius: 4px; "
                                  "background: alpha(@accent_bg_color, .18); font-size: 9pt; } "
                                  ".cand-list row:selected { background: alpha(@accent_bg_color, .3); } "
-                                 "row.kb-cursor { outline: 2px solid @accent_color; outline-offset: -2px; border-radius: 8px; }")
+                                 "row.kb-cursor { outline: 2px solid @accent_color; outline-offset: -2px; border-radius: 8px; } "
+                                 ".key-chip { border-radius: 6px; background: alpha(currentColor, .08); padding-left: 8px; } "
+                                 ".key-chip button { min-width: 24px; min-height: 24px; padding: 0; }")
             Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css,
                                                       Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
             self.toasts = Adw.ToastOverlay()
@@ -246,11 +249,17 @@ def run_config(page="shortcuts"):
         def apply_filter(self):
             """絞り込みの文字で、いまのページの行を隠す・出す（題名と説明に含まれる行だけ）。"""
             text = self.search_entry.get_text().strip().lower() if self.search_bar.get_search_mode() else ""
+            groups = {}                                  # 行の入ったグループ → 見える行があるか（全部隠れたグループは、見出しごと隠す）
             for rs in self.rows.values():
                 for r in rs:
                     row = r["row"]
                     hay = f"{row.get_title()} {row.get_subtitle() or ''}".lower()
                     row.set_visible(not text or text in hay)
+                    g = row.get_ancestor(Adw.PreferencesGroup)
+                    if g is not None:
+                        groups[g] = groups.get(g, False) or row.get_visible()
+            for g, shown in groups.items():
+                g.set_visible(shown)
             page = self.page_name()
             self.cursor[page] = min(self.cursor.get(page, -1), len(self.shown_rows(page)) - 1)
             self.mark_cursor(scroll=False)
@@ -377,10 +386,12 @@ def run_config(page="shortcuts"):
             d.present(self)
 
         # ------------------------------------------------------------ キーを押して設定する
-        def capture_key(self, title, current, slug, on_set):
-            """キーを実際に押して選ぶ（文字での入力も可）。衝突と、Mozc オンで届かない形を知らせる。"""
-            state = {"accel": current or "", "syncing": False}
-            shown = Gtk.Label(label=accel_label(current), focusable=True)       # 開いたときのフォーカス先（文字入力ではない）
+        def capture_key(self, title, ignore, on_set, allow_tap=False):
+            """キーを実際に押して選ぶ（文字での入力も可）。衝突と、Mozc オンで届かない形を知らせる。
+            ignore: 衝突から除く印（同じ操作に付いたキー）。allow_tap: 「Super の単押し」も選べる（win mode に入る操作）。"""
+            current = ""
+            state = {"accel": "", "syncing": False}
+            shown = Gtk.Label(label=tr("（まだ押していません）"), focusable=True)       # 開いたときのフォーカス先（文字入力ではない）
             shown.add_css_class("title-1")
             hint = Gtk.Label(label=tr("割り当てたいキーを、実際に押してください（Esc で取消）"), wrap=True)
             hint.add_css_class("dim-label")
@@ -394,13 +405,15 @@ def run_config(page="shortcuts"):
             special.set_model(Gtk.StringList.new([tr("（選ばない）")] + list(JP_KEYS.values())))
             group.add(special)
             allow = Gtk.CheckButton(label=tr("ほかと競合していても設定する"))
-            ok = self.button(tr("設定する"), lambda: finish(state["accel"]), "suggested-action")
-            clear_b = self.button(tr("解除する"), lambda: finish(""))
+            ok = self.button(tr("付ける"), lambda: finish(state["accel"]), "suggested-action")
+            tap_b = self.button(tr("Super の単押しにする"), lambda: finish(SUPER_TAP),
+                                tip=tr("Super を単独で押して離すと、win mode に入ります（標準のアクティビティ画面は開かなくなります）"))
+            tap_b.set_visible(allow_tap)
             cancel = self.button(tr("キャンセル"), lambda: dlg.close())
             inhibit = self.button(tr("使用中のキーも押して調べる…"), lambda: do_inhibit(),
                                   tip=tr("GNOME の確認（ショートカットの無効化の許可）が出ます。許可すると、すでに使われているキーも押して確かめられます"))
             buttons = Gtk.Box(spacing=8, halign=Gtk.Align.END)
-            for b in (clear_b, cancel, ok):
+            for b in (tap_b, cancel, ok):
                 buttons.append(b)
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=18, margin_bottom=18,
                           margin_start=18, margin_end=18)
@@ -409,13 +422,13 @@ def run_config(page="shortcuts"):
 
             def update(accel, sync=True):
                 state["accel"] = accel
-                shown.set_label(accel_label(accel))
+                shown.set_label(accel_label(accel) if accel else tr("（まだ押していません）"))
                 if sync:                                            # 手で打っている最中は、欄を書き換えない
                     state["syncing"] = True
                     if entry.get_text() != accel:
                         entry.set_text(accel)
                     state["syncing"] = False
-                conflicts = accel_conflicts(self.used, accel, slug) if accel else []
+                conflicts = accel_conflicts(self.used, accel, ignore) if accel else []
                 note = accel_note(accel) if accel else ""
                 lines = []
                 if conflicts:
@@ -499,146 +512,249 @@ def run_config(page="shortcuts"):
                     ime_set(prev)
 
             dlg.connect("closed", on_closed)
-            update(current or "")
+            update("")
             GLib.idle_add(lambda: (dlg.set_focus(shown), False)[1])
 
         # ------------------------------------------------------------ ページ 1: ショートカット
-        def key_label(self, accel):
-            lab = Gtk.Label(label=accel_label(accel), valign=Gtk.Align.CENTER, margin_end=6)
-            lab.add_css_class("monospace")
-            if accel:
-                lab.add_css_class("accent")
-            else:
-                lab.add_css_class("dim-label")
-            return lab
+        # 「操作 → キー（いくつでも）」の一覧。キーの付いた操作だけを出す。書き先（win mode の拡張・GNOME）は画面で分けない（shortcuts.py）。
+        def catalog(self):
+            """操作の候補 {コマンド: (表示名, グループ, 説明)}（並びは、候補の一覧に出す順）。"""
+            mode_ok = winmodecfg.open_settings()[0] is not None
+            groups = {g for g, _ in ACTION_GROUPS}
+            out = {}
+            for c, label, g in CATALOG:
+                if mode_ok or c not in MODE_ONLY:
+                    out[c] = (label, g, c)
+            for n, c in load_commands().items():
+                out[norm_command(f"win run {shlex.quote(n)}")] = (n, G_CMD, describe_command(c))
+            for n, c in load_sets().items():
+                out[norm_command(f"win set {shlex.quote(n)}")] = (n, G_SET, set_summary(c))
+            for n, c in EXT.items():
+                out[norm_command(f"win {shlex.quote(n)}")] = (n, c.group if c.group in groups else G_OTHER, c.summary)
+            return out
 
-        def set_binding(self, slug, name, command, accel):
-            kb_set(slug, name=name, command=command, binding=accel)
-            self.toast(tr("キーを解除しました") if not accel else tr("{0} に設定しました（反映まで数秒かかることがあります）").format(accel_label(accel)))
+        def known_win_command(self, cmd, builtins):
+            try:
+                argv = shlex.split(cmd)
+            except ValueError:
+                return False
+            return len(argv) < 2 or argv[1] in builtins or argv[1] in EXT or argv[1] == "mode"
+
+        def key_chip(self, b, title):
+            """付いているキー 1 つ（キーの表記と、外すボタン）。"""
+            chip = Gtk.Box(spacing=2, valign=Gtk.Align.CENTER)
+            chip.add_css_class("key-chip")
+            lab = Gtk.Label(label=accel_label(b["accel"]))
+            if b["accel"] != SUPER_TAP:                       # キーの組み合わせだけ等幅にする（「Super の単押し」は文）
+                lab.add_css_class("monospace")
+            lab.add_css_class("accent")
+            chip.append(lab)
+            chip.append(self.icon_button("window-close-symbolic", lambda: self.remove_key(b),
+                                         tr("このキーを外す（{0}）").format(accel_label(b["accel"]))))
+            return chip
+
+        def remove_key(self, b):
+            remove_binding(b)
+            self.toast(tr("{0} を外しました").format(accel_label(b["accel"])))
             self.refresh()
 
-        def shortcut_row(self, slug, title, subtitle, current, name, command, deletable=False,
-                         editable=False, kind=None, reg=True):
-            row = plain(Adw.ActionRow, title=title, subtitle=subtitle)
-            row.set_subtitle_lines(1)
-            btns = [self.key_label(current),
-                    self.button(tr("変更"), lambda: self.capture_key(title, current, slug,
-                                lambda a: self.set_binding(slug, name, command, a)))]
-            if current:
-                btns.append(self.icon_button("edit-clear-symbolic",
-                            lambda: self.set_binding(slug, name, command, ""), tr("キーを解除")))
-            if editable:
-                btns.append(self.icon_button("document-edit-symbolic", lambda: self.shortcut_form(slug), tr("名前とコマンドを編集")))
-            if deletable:
-                btns.append(self.icon_button("user-trash-symbolic", lambda: self.confirm(
-                    tr("このショートカットを削除しますか？"), tr("「{0}」を削除します。").format(title), tr("削除"),
-                    lambda: (kb_remove(slug), self.toast(tr("削除しました")), self.refresh())), tr("削除")))
-            if kind:                                      # 組み込み・拡張・コマンド・セットの別（小さな印）
-                chip = Gtk.Label(label=kind, valign=Gtk.Align.CENTER)
-                chip.add_css_class("caption")
-                chip.add_css_class("dim-label")
-                row.add_prefix(chip)
-            row.add_suffix(self.suffix_box(*btns))
-            if reg:                                       # キーで動かす: 既定＝キーの変更、編集＝名前とコマンド、削除＝自作は削除・それ以外はキーの解除
-                change = lambda: self.capture_key(title, current, slug, lambda a: self.set_binding(slug, name, command, a))
-                if deletable:
-                    delete = lambda: self.confirm(tr("このショートカットを削除しますか？"), tr("「{0}」を削除します。").format(title), tr("削除"),
-                                                  lambda: (kb_remove(slug), self.toast(tr("削除しました")), self.refresh()))
-                else:
-                    delete = (lambda: self.set_binding(slug, name, command, "")) if current else None
-                self.reg("shortcuts", row, default=change, edit=(lambda: self.shortcut_form(slug)) if editable else None,
-                         delete=delete, new=lambda: self.shortcut_form(None))
-            return row
+        def remove_keys(self, bs):
+            for b in bs:
+                remove_binding(b)
+            self.toast(tr("キーを外しました"))
+            self.refresh()
+
+        def add_key(self, cmd, title, name=None):
+            """cmd にキーを 1 つ足す（キーを押して選ぶ小窓を開く）。"""
+            def done(accel):
+                try:
+                    add_binding(cmd, accel, name=name)
+                except WinError as e:
+                    self.toast(str(e))
+                    return
+                self.toast(tr("{0} を付けました").format(accel_label(accel)))
+                self.refresh()
+            self.capture_key(title, cmd, done, allow_tap=(cmd == "win mode" and winmodecfg.open_settings()[0] is not None))
 
         def build_shortcuts(self):
             box = self.pages["shortcuts"]
             clear(box)
             self.rows["shortcuts"] = []
-            self.page_new["shortcuts"] = lambda: self.shortcut_form(None)
-            intro = Gtk.Label(wrap=True, xalign=0, label=(
-                tr("キーは、ここで一元管理します（GNOME の「カスタムショートカット」と同じ場所に書きます）。"
-                "変更はすぐ保存され、反映まで数秒かかることがあります。")))
+            self.page_new["shortcuts"] = self.add_shortcut_form
+            top = Gtk.Box(spacing=12)
+            intro = Gtk.Label(wrap=True, xalign=0, hexpand=True, label=tr(
+                "操作ごとに、キーをいくつでも付けられます。行の「＋」でキーを足し、キーの「×」で外します"
+                "（最後のキーを外すと、行が消えます）。変更はすぐ保存されます。"))
             intro.add_css_class("dim-label")
-            box.append(intro)
-            kbs = {e["slug"]: e for e in kb_list()}
-            rows = {g: [] for g, _ in ACTION_GROUPS}          # グループ → 行（目的別に並べる。種類は行の印で示す）
-            slot_rows = []
-            for slug, label, args, group in WIN_ACTIONS:
-                e = kbs.get(slug)
-                row = self.shortcut_row(slug, label, f"win {args}", e["binding"] if e else "",
-                                        f"win {args}（{label}）", f"{WIN_BIN} {args}", kind=tr("組み込み"),
-                                        reg=not slug.startswith("win-slot-"))          # 1〜9 は折りたたみの中なので、キーで巡る行には入れない
-                (slot_rows if slug.startswith("win-slot-") else rows[group]).append(row)
-            if slot_rows:                                     # 1〜9 は 1 行にまとめ、開くと 9 個のキーを付けられる
-                bound = sum(1 for slug, *_ in WIN_ACTIONS if slug.startswith("win-slot-") and kbs.get(slug, {}).get("binding"))
-                exp = Adw.ExpanderRow(title=tr("n 番目のタイルの窓へ（1〜9）"), subtitle=tr("9 個のうち {0} 個にキーが付いています").format(bound))
-                for r in slot_rows:
-                    exp.add_row(r)
-                rows[G_MOVE].append(exp)
-            for name, c in load_commands().items():
-                slug = command_slug(name)
-                e = kbs.get(slug)
-                rows[G_CMD].append(self.shortcut_row(slug, name, describe_command(c), e["binding"] if e else "",
-                                                     f"win run: {name}", f"{WIN_BIN} run {shlex.quote(name)}", kind=tr("コマンド")))
-            for name, c in load_sets().items():
-                slug = set_slug(name)
-                e = kbs.get(slug)
-                rows[G_SET].append(self.shortcut_row(slug, name, set_summary(c), e["binding"] if e else "",
-                                                     f"win set: {name}", f"{WIN_BIN} set {shlex.quote(name)}", kind=tr("セット")))
-            for name, c in EXT.items():                       # 拡張の命令。@command(group=…) で、目的別のグループに入れられる
-                slug = ext_slug(name)
-                e = kbs.get(slug)
-                rows[c.group if c.group in rows else G_OTHER].append(
-                    self.shortcut_row(slug, name, c.summary, e["binding"] if e else "",
-                                      f"win: {name}", f"{WIN_BIN} {shlex.quote(name)}", kind=tr("拡張")))
-            for e in [e for slug, e in kbs.items() if slug.startswith("win-ext-") and slug not in {ext_slug(n) for n in EXT}]:
-                row = self.shortcut_row(e["slug"], e["name"] or e["slug"], tr("⚠ この命令は拡張に見つかりません（消すか、拡張を直してください）"),
-                                        e["binding"], e["name"], e["command"], deletable=True)   # 命令が消えた（名前が変わった）のに、キーだけ残っているもの
-                row.add_css_class("warning")
-                rows[G_OTHER].append(row)
+            top.append(intro)
+            top.append(self.button(tr("＋ 追加"), self.add_shortcut_form, "suggested-action", tip=tr("操作を選んで、キーを付ける"), act="new"))
+            box.append(top)
+            st = winmodecfg.open_settings()[0]
+            moving = gnome_win_bindings(st)
+            if moving:                                    # 以前の版が GNOME のカスタムショートカットに書いた win のキー
+                banner = Adw.Banner(title=tr("win のキーのうち {0} 個が、GNOME のショートカットに書かれています。win mode の拡張へ移すと、win の起動を待たずに動きます。").format(len(moving)),
+                                    button_label=tr("拡張へ移す"), revealed=True)
+                banner.connect("button-clicked", lambda _b: (self.toast(tr("{0} 個のキーを移しました").format(move_to_mode())), self.refresh()))
+                box.append(banner)
+            cat = self.catalog()
+            order = {c: i for i, c in enumerate(cat)}
+            by_cmd = {}
+            for b in bindings(st):
+                by_cmd.setdefault(b["command"], []).append(b)
+            rows = {g: [] for g, _ in ACTION_GROUPS}
+            builtins = builtin_commands()
+            for cmd in sorted(by_cmd, key=lambda c: (order.get(c, len(order)), c)):
+                bs = by_cmd[cmd]
+                win = is_win_command(cmd)
+                named = next((b["name"] for b in bs if b["name"]), None)          # 利用者が付けた名前
+                if cmd in cat:
+                    title, group, _desc = cat[cmd]
+                else:
+                    title, group = named or cmd, (G_OTHER if win else G_NONWIN)
+                subtitle = cmd if (not win or self.known_win_command(cmd, builtins)) else tr("⚠ {0}（この命令は win にありません。拡張を消したか、名前を変えたときに残ったキーです）").format(cmd)
+                row = plain(Adw.ActionRow, title=title, subtitle=subtitle)
+                row.set_subtitle_lines(1)
+                if subtitle != cmd:
+                    row.add_css_class("warning")
+                add = lambda c=cmd, t=title: self.add_key(c, t, name=t)
+                edit = None if cmd in cat else (lambda c=cmd: self.shortcut_form(c))       # よく使う操作・コマンド・セット・拡張は、名前の元が別にある
+                widgets = [self.key_chip(b, title) for b in sorted(bs, key=lambda b: b["store"] != "tap")]      # 付けた順（新しいものが右）。Super の単押しは先頭
+                widgets.append(self.icon_button("list-add-symbolic", add, tr("キーを足す"), "row_default"))
+                if edit:
+                    widgets.append(self.icon_button("document-edit-symbolic", edit, tr("名前とコマンドを編集"), "row_edit"))
+                row.add_suffix(self.suffix_box(*widgets))
+                delete = lambda bs=bs, t=title: self.confirm(tr("キーを全部外しますか？"), tr("「{0}」に付いたキー（{1} 個）を外します。").format(t, len(bs)),
+                                                            tr("外す"), lambda: self.remove_keys(bs))
+                self.reg("shortcuts", row, default=add, edit=edit, delete=delete, new=self.add_shortcut_form)
+                rows[group].append(row)
             for gname, desc in ACTION_GROUPS:
                 if rows[gname]:
                     g = Adw.PreferencesGroup(title=gname, description=desc)
                     for r in rows[gname]:
                         g.add(r)
                     box.append(g)
-            own = {s for s, *_ in WIN_ACTIONS}
-            g3 = Adw.PreferencesGroup(title=tr("その他の自作ショートカット"), description=tr("win 以外で、自分で登録したものです。"))
-            g3.set_header_suffix(self.button(tr("＋ 追加"), lambda: self.shortcut_form(None)))
-            for slug, e in kbs.items():
-                if slug in own or slug.startswith(("win-run-", "win-set-", "win-ext-")):
-                    continue
-                g3.add(self.shortcut_row(slug, e["name"] or slug, e["command"], e["binding"], e["name"], e["command"],
-                                         deletable=True, editable=True))
-            box.append(g3)
+            if not by_cmd:
+                g = Adw.PreferencesGroup()
+                g.add(plain(Adw.ActionRow, title=tr("（まだありません。右上の「＋ 追加」から、操作を選んでキーを付けます）")))
+                box.append(g)
 
-        def winmode_key_row(self, st, key, title, subtitle):
-            """win mode の直接のキー 1 つ分の行（dconf の拡張の設定を直接書く。拡張は、変わると再ログインなしで反映する）。"""
-            current = (st.get_strv(key) or [""])[0]
+        def add_shortcut_form(self):
+            """操作を選んで（一覧にないものは、コマンドを打って）、キーを付ける。"""
+            cat = self.catalog()
+            entry = Gtk.SearchEntry(placeholder_text=tr("操作を絞り込む。一覧にないものは、コマンドをそのまま打つ（例: win send prev）"))
+            lst = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
+            lst.add_css_class("boxed-list")
+            lst.add_css_class("cand-list")
+            items = []
+            for cmd, (label, group, desc) in cat.items():
+                r = plain(Adw.ActionRow, title=label, subtitle=f"{group} ・ {cmd}" if desc == cmd else f"{group} ・ {cmd} ・ {desc}")
+                r.set_subtitle_lines(1)
+                r.set_activatable(True)
+                lst.append(r)
+                items.append((r, cmd, label))
+            free = plain(Adw.ActionRow, title="", subtitle=tr("一覧にないコマンドとして使う"))
+            free.set_activatable(True)
+            lst.append(free)
 
-            def set_(accel):
-                st.set_strv(key, [accel] if accel else [])
-                Gio.Settings.sync()
-                self.toast(tr("キーを解除しました") if not accel else tr("{0} に設定しました").format(accel_label(accel)))
+            def filt(*_):
+                text = entry.get_text().strip()
+                low = text.lower()
+                first = None
+                for r, cmd, label in items:
+                    vis = not low or low in label.lower() or low in cmd.lower() or low in (r.get_subtitle() or "").lower()
+                    r.set_visible(vis)
+                    first = first or (r if vis else None)
+                free.set_title(text)
+                free.set_visible(bool(text) and norm_command(text) not in cat)
+                pick_row = first or (free if free.get_visible() else None)
+                if pick_row is not None:
+                    lst.select_row(pick_row)
+
+            def choose(row):
+                if row is None:
+                    return
+                if row is free:
+                    cmd = norm_command(entry.get_text())
+                    label = cat.get(cmd, (cmd,))[0]
+                else:
+                    _r, cmd, label = next(t for t in items if t[0] is row)
+                dlg.close()
+                self.add_key(cmd, label, name=label)
+
+            def on_key(_c, keyval, _kc, _st):
+                if keyval in (Gdk.KEY_Down, Gdk.KEY_Up):
+                    vis = [r for r in [*(t[0] for t in items), free] if r.get_visible()]
+                    cur = lst.get_selected_row()
+                    i = vis.index(cur) if cur in vis else -1
+                    i = min(len(vis) - 1, i + 1) if keyval == Gdk.KEY_Down else max(0, i - 1)
+                    if vis:
+                        lst.select_row(vis[i])
+                        GLib.idle_add(lambda: (vis[i].grab_focus(), entry.grab_focus(), False)[2])
+                    return True
+                return False
+
+            entry.connect("search-changed", filt)
+            entry.connect("activate", lambda _e: choose(lst.get_selected_row()))
+            lst.connect("row-activated", lambda _l, r: choose(r))
+            ctrl = Gtk.EventControllerKey()
+            ctrl.connect("key-pressed", on_key)
+            entry.add_controller(ctrl)
+            scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True, child=lst, min_content_height=420)
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=18, margin_bottom=18,
+                          margin_start=18, margin_end=18)
+            hint = Gtk.Label(wrap=True, xalign=0, label=tr("選ぶと、続けてキーを押して付けます（↑↓ で選び、Enter）。"))
+            hint.add_css_class("dim-label")
+            for w in (entry, hint, scroll):
+                box.append(w)
+            dlg = self.dialog(tr("キーを付ける操作を選ぶ"), box, width=640, height=600)
+            filt()
+            GLib.idle_add(lambda: (entry.grab_focus(), False)[1])
+
+        def shortcut_form(self, cmd):
+            """一覧の表にない操作の、名前とコマンドを直す（その操作に付いたキーすべてに効く）。"""
+            bs = [b for b in bindings() if b["command"] == cmd]
+            name_row = plain(Adw.EntryRow, title=tr("名前"))
+            cmd_row = plain(Adw.EntryRow, title=tr("コマンド（例: win focus 'firefox?'、/usr/bin/ibus engine mozc-on）"))
+            name_row.set_text(next((b["name"] for b in bs if b["name"]), cmd))
+            cmd_row.set_text(cmd)
+            group = Adw.PreferencesGroup()
+            group.add(name_row)
+            group.add(cmd_row)
+            msg = Gtk.Label(wrap=True, xalign=0)
+            msg.add_css_class("error")
+
+            def save():
+                n, c = name_row.get_text().strip(), norm_command(cmd_row.get_text())
+                if not n or not c:
+                    msg.set_label(tr("名前とコマンドの両方を入力してください"))
+                    return
+                if c != cmd and is_win_command(c) != is_win_command(cmd):
+                    msg.set_label(tr("win の命令と、win 以外のコマンドは、互いに書き換えられません（キーを付け直してください）"))
+                    return
+                dlg.close()
+                if c != cmd:
+                    rename_command(cmd, c, name=n)
+                set_name(c, n)
+                self.toast(tr("保存しました"))
                 self.refresh()
 
-            row = plain(Adw.ActionRow, title=title, subtitle=subtitle)
-            row.set_subtitle_lines(2)
-            change = lambda: self.capture_key(title, current, f"win-mode:{key}", set_)
-            btns = [self.key_label(current), self.button(tr("変更"), change)]
-            if current:
-                btns.append(self.icon_button("edit-clear-symbolic", lambda: set_(""), tr("キーを解除")))
-            row.add_suffix(self.suffix_box(*btns))
-            self.reg("winmode", row, default=change, delete=(lambda: set_("")) if current else None)
-            return row
+            btns = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+            btns.append(self.button(tr("キャンセル"), lambda: dlg.close()))
+            btns.append(self.button(tr("保存"), save, "suggested-action"))
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=18, margin_bottom=18,
+                          margin_start=18, margin_end=18)
+            for w in (group, msg, btns):
+                box.append(w)
+            dlg = self.dialog(tr("名前とコマンドを編集"), box)
 
+        # ------------------------------------------------------------ ページ 5: win mode
         def build_winmode(self):
             box = self.pages["winmode"]
             clear(box)
             self.rows["winmode"] = []
             intro = Gtk.Label(wrap=True, xalign=0, label=tr(
-                "win mode は、Super などのキーで入る、窓操作のモードです（GNOME Shell の拡張 win-mode）。"
-                "ここでの変更はすぐ保存され、再ログインなしで反映されます。"))
+                "win mode は、窓操作のモードです（GNOME Shell の拡張 win-mode）。モードに入るキー・モードの外で使うキーは、"
+                "「ショートカット」ページで付けます。ここでは、モードに入っている間のキーを決めます。"))
             intro.add_css_class("dim-label")
             box.append(intro)
             st, problem = winmodecfg.open_settings()
@@ -649,35 +765,13 @@ def run_config(page="shortcuts"):
                 note = Gtk.Label(wrap=True, xalign=0, label=msg, selectable=True)
                 note.add_css_class("warning")
                 box.append(note)
-                return
-            g1 = Adw.PreferencesGroup(title=tr("win mode への入り方"), description=tr(
-                "Super の単押しを使わなくても、専用のキーで入れます。両方を使うこともできます。"))
-            sw = plain(Adw.SwitchRow, title=tr("Super の単押しで win mode に入る"), subtitle=tr(
-                "オンにすると、Super の単押しは標準のアクティビティ画面を開かなくなります。オフなら、標準のままです。"))
-            sw.set_active(st.get_boolean("takeover-super"))
-            sw.set_subtitle_lines(2)
-
-            def on_takeover(_row, _p):
-                st.set_boolean("takeover-super", sw.get_active())
-                Gio.Settings.sync()
-                self.toast(tr("Super の単押しで win mode に入ります") if sw.get_active() else tr("Super の単押しは、標準のアクティビティ画面に戻りました"))
-
-            sw.connect("notify::active", on_takeover)
-            g1.add(sw)
-            self.reg("winmode", sw, default=lambda: sw.set_active(not sw.get_active()))
-            g1.add(self.winmode_key_row(st, "enter-mode", tr("win mode に入るキー"), tr("Super の単押しとは別の、専用のキーです（空なら使いません）")))
-            box.append(g1)
-            g2 = Adw.PreferencesGroup(title=tr("モードに入らず、直接使うキー"), description=tr("モードの外で、そのまま効くキーです。"))
-            for key, title, sub in winmodecfg.DIRECT_KEYS:
-                g2.add(self.winmode_key_row(st, key, title, sub))
-            box.append(g2)
-            g3 = Adw.PreferencesGroup(title=tr("モード中のキー"), description=tr(
+            g = Adw.PreferencesGroup(title=tr("モード中のキー"), description=tr(
                 "モードに入っている間の 1 キーごとの割り当てです。自分の分は、ファイルに 1 行ずつ書きます（モードに入るたびに読み直されます）。"))
             row = plain(Adw.ActionRow, title=tr("自分の割り当て"), subtitle=winmodecfg.keys_file())
             row.set_subtitle_lines(1)
             edit = lambda: self.open_ext_source(winmodecfg.ensure_keys_file(), 1)
             row.add_suffix(self.suffix_box(self.button(tr("編集"), edit)))
-            g3.add(row)
+            g.add(row)
             self.reg("winmode", row, default=edit)
             base = winmodecfg.default_keys_file()
             if base:
@@ -685,47 +779,9 @@ def run_config(page="shortcuts"):
                 row2.set_subtitle_lines(1)
                 view = lambda: self.open_ext_source(base, 1)
                 row2.add_suffix(self.suffix_box(self.button(tr("開く"), view)))
-                g3.add(row2)
+                g.add(row2)
                 self.reg("winmode", row2, default=view)
-            box.append(g3)
-
-        def shortcut_form(self, slug):
-            """名前とコマンドを入力する（新規なら、続けてキーを押して設定する）。"""
-            cur = next((e for e in kb_list() if e["slug"] == slug), None) if slug else None
-            name_row = plain(Adw.EntryRow, title=tr("名前"))
-            cmd_row = plain(Adw.EntryRow, title=tr("コマンド（例: /usr/bin/ibus engine mozc-on）"))
-            if cur:
-                name_row.set_text(cur["name"])
-                cmd_row.set_text(cur["command"])
-            group = Adw.PreferencesGroup()
-            group.add(name_row)
-            group.add(cmd_row)
-            msg = Gtk.Label(wrap=True, xalign=0)
-            msg.add_css_class("error")
-
-            def save():
-                n, c = name_row.get_text().strip(), cmd_row.get_text().strip()
-                if not n or not c:
-                    msg.set_label(tr("名前とコマンドの両方を入力してください"))
-                    return
-                dlg.close()
-                if cur:
-                    kb_set(slug, name=n, command=c)
-                    self.toast(tr("保存しました"))
-                    self.refresh()
-                else:
-                    new = "custom-" + hashlib.sha1(f"{n}{time.time()}".encode()).hexdigest()[:8]
-                    self.capture_key(n, "", new, lambda a: (kb_set(new, name=n, command=c, binding=a),
-                                                            self.toast(tr("追加しました")), self.refresh()))
-
-            btns = Gtk.Box(spacing=8, halign=Gtk.Align.END)
-            btns.append(self.button(tr("キャンセル"), lambda: dlg.close()))
-            btns.append(self.button(tr("保存") if cur else tr("次へ（キーを設定）"), save, "suggested-action"))
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=18, margin_bottom=18,
-                          margin_start=18, margin_end=18)
-            for w in (group, msg, btns):
-                box.append(w)
-            dlg = self.dialog(tr("ショートカットを編集") if cur else tr("ショートカットを追加"), box)
+            box.append(g)
 
         # ------------------------------------------------------------ ページ 2: コマンド
         def build_commands(self):
@@ -867,7 +923,7 @@ def run_config(page="shortcuts"):
                 self.toast(tr("削除できませんでした: {0}").format(e.message))
                 return
             for n in names:
-                kb_remove(ext_slug(n))
+                remove_command(f"win {shlex.quote(n)}")
             self.toast(tr("ゴミ箱へ移しました"))
             self.refresh()
 
@@ -916,7 +972,7 @@ def run_config(page="shortcuts"):
             sets = load_sets()
             sets.pop(name, None)
             save_sets(sets)
-            kb_remove(set_slug(name))
+            remove_command(f"win set {shlex.quote(name)}")
             self.toast(tr("削除しました"))
             self.refresh()
 
@@ -929,7 +985,7 @@ def run_config(page="shortcuts"):
             cmds = load_commands()
             cmds.pop(name, None)
             save_commands(cmds)
-            kb_remove(command_slug(name))
+            remove_command(f"win run {shlex.quote(name)}")
             self.toast(tr("削除しました"))
             self.refresh()
 
@@ -1121,12 +1177,8 @@ def run_config(page="shortcuts"):
                     new["run"] = run_text().strip()
                 if name and n != name:                        # 名前の変更: 並びを保ち、キーも付け替える
                     cmds.pop(name)
-                    slug, verb = (set_slug, "set") if is_set else (command_slug, "run")
-                    old = next((e for e in kb_list() if e["slug"] == slug(name)), None)
-                    if old:
-                        kb_remove(slug(name))
-                        kb_set(slug(n), name=f"win {verb}: {n}", command=f"{WIN_BIN} {verb} {shlex.quote(n)}",
-                               binding=old["binding"])
+                    verb = "set" if is_set else "run"
+                    rename_command(f"win {verb} {shlex.quote(name)}", f"win {verb} {shlex.quote(n)}")
                 cmds[n] = new
                 (save_sets if is_set else save_commands)(cmds)
                 dlg.close()

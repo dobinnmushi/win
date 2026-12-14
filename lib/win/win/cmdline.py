@@ -2,7 +2,7 @@
 
 標準入力から 1 行 1 JSON の依頼を読み、標準出力へ 1 行 1 JSON で答える（どの答えにも、依頼の "id" を付ける）。
   {"op": "complete", "line": "入力中の行"}  → {"start": 最後の語の始まり, "cands": [{"ins", "label", "desc", "wid"?}], "sig": 書式 | null}
-  {"op": "run", "line": "実行する行"}       → {"kind": "done" | "show" | "error", "text": 出力か理由}
+  {"op": "run", "line": "実行する行", "via"?: "key"} → {"kind": "done" | "show" | "error", "text": 出力か理由}（via: モードの外のキーから）
   {"op": "history"}                         → {"lines": [履歴（古い順）]}
   {"op": "slots"}                           → いまの並び {"tiles", "extras", "focus", "base": {"name", "rect"}}（tiles は win slots と同じ。extras は、どのタイルにも入らない窓の重なり）
   {"op": "monitors"}                        → {"monitors": [{"name", "rect", "primary"}]}（左から右の順）
@@ -34,6 +34,7 @@ from .prompt import SUBCOMMANDS, load_history, prompt_execute, suggest
 from .screen import _DEFAULT_SCREEN, all_screens, default_screen, load_config, screen_at, use_screen
 from .sets import set_summary
 from .tilepick import app_commandline, list_apps
+from .usage import record
 from .store import describe_command, load_commands, load_sets, signature_parts
 
 
@@ -73,7 +74,8 @@ class CmdLine:
                                        "items": [list(t) for t in sp["items"]]}
         return {"start": line.rfind(" ") + 1, "cands": cands, "sig": sig}
 
-    def run(self, line):
+    def run(self, line, via=None):
+        """via == "key": モードの外のキーから（使用の記録に、キー経由として数える）。"""
         try:
             argv = shlex.split(line)
         except ValueError:
@@ -83,6 +85,8 @@ class CmdLine:
         if argv and argv[0] not in known:             # 知らない命令は、argparse の長い usage ではなく、近い命令を添えた 1 行にする
             near = difflib.get_close_matches(argv[0], known, n=3)
             return {"kind": "error", "text": tr("知らない命令です: {0}").format(argv[0]) + (tr("（近い命令: {0}）").format(" ".join(near)) if near else "")}
+        if via == "key" and argv:
+            record(argv[0], via="key")
         kind, text = prompt_execute(self.wc, line, settle=0)
         text = text or ""
         if kind == "error" and text.startswith("usage:"):           # 引数の誤り: usage の行は省き、理由の行だけ
@@ -198,7 +202,7 @@ class CmdLine:
         if op == "complete":
             return self.complete(req.get("line", ""))
         if op == "run":
-            return self.run(req.get("line", ""))
+            return self.run(req.get("line", ""), req.get("via"))
         if op == "layout_expr":
             return self.layout_expr(req.get("expr", ""))
         if op == "history":

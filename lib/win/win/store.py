@@ -11,7 +11,7 @@ from gi.repository import Gio
 
 from .common import WinError
 from .i18n import tr
-from .shortcuts import WIN_BIN, command_slug, kb_list, kb_remove, kb_set, set_slug
+from .shortcuts import rename_command
 
 
 COMMANDS = os.environ.get("WIN_COMMANDS") or os.path.expanduser("~/.config/win/commands.toml")      # 環境変数は試験用の差し替え
@@ -119,14 +119,10 @@ def migrate_sets():
     save_sets(sets)                                           # 先にセット側へ書いてから消す（途中で止まっても失わない）
     save_commands({n: c for n, c in cmds.items() if n not in moving})
     try:
-        kbs = {e["slug"]: e for e in kb_list()}
+        for old, new in renamed.items():                      # 付いていたキーを、セットのほうへ付け替える
+            rename_command(f"win run {shlex.quote(old)}", f"win set {shlex.quote(new)}")
     except Exception:                                         # GNOME の設定に触れない環境（試験など）
         return
-    for old, new in renamed.items():
-        e = kbs.get(command_slug(old))
-        if e:
-            kb_remove(command_slug(old))
-            kb_set(set_slug(new), name=f"win set: {new}", command=f"{WIN_BIN} set {shlex.quote(new)}", binding=e["binding"])
 
 
 def win_lines(text):

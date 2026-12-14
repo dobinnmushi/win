@@ -2,6 +2,7 @@
 
 1 行 1 回の実行（JSON）を ~/.local/state/win/usage.log（WIN_USAGE で差し替え可）に追記する。止めるには `win stats off`（usage.log.off を置く）。
 キー経由かは、親のプロセスが systemd か（GNOME のカスタムショートカットは、systemd の下で起動される）で見分ける。
+win mode の拡張のキーからは、補助プロセスが via="key" で記録するか、拡張が WIN_VIA=key を付けて起動する。
 """
 
 import collections
@@ -16,7 +17,9 @@ SKIP = {"lsp", "stats", "slots"}        # エディタが常駐で起こすも�
 
 
 def invoked_via():
-    """"key"（ショートカットから）か "typed"（端末・小窓・スクリプトなどから）。"""
+    """"key"（ショートカットから）か "typed"（端末・小窓・スクリプトなどから）。win mode の拡張がキーから起こしたときは、環境変数 WIN_VIA=key。"""
+    if os.environ.get("WIN_VIA") == "key":
+        return "key"
     try:
         with open(f"/proc/{os.getppid()}/comm", encoding="utf-8") as f:
             return "key" if f.read().strip() == "systemd" else "typed"
@@ -24,11 +27,11 @@ def invoked_via():
         return "typed"
 
 
-def record(cmd):
-    """コマンド名 cmd の実行を 1 行追記する（失敗しても何もしない。約 0.1ms）。"""
+def record(cmd, via=None):
+    """コマンド名 cmd の実行を 1 行追記する（失敗しても何もしない。約 0.1ms）。via を省くと、invoked_via() で決める。"""
     if cmd in SKIP or os.path.exists(OFF_FILE):
         return
-    line = (json.dumps({"t": int(time.time()), "c": cmd, "v": invoked_via()}, ensure_ascii=False) + "\n").encode("utf-8")
+    line = (json.dumps({"t": int(time.time()), "c": cmd, "v": via or invoked_via()}, ensure_ascii=False) + "\n").encode("utf-8")
     try:
         try:
             fd = os.open(USAGE_FILE, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)

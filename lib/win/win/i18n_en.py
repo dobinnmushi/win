@@ -123,16 +123,12 @@ EN = {
         "list (default), new NAME [WINDOW...], define NAME WINDOW-SPEC..., add NAME [WINDOW...], remove [WINDOW...], delete NAME, next|prev|show|select [NAME], place NAME [TILE], from-stack [TILE] [NAME]",
     "動作の引数（名前・窓の指定・タイルの番号）。名前を省くと、前面の窓の属するグループ":
         "Arguments of the action (name, window specs, tile number). Without a name, the group of the focused window",
-    "ショートカットの宣言的な設定（export で割り当てをファイルに書き出し、apply でファイルを GNOME に反映。list で一覧）":
-        "Declarative shortcut settings (export writes the assignments to a file, apply applies the file to GNOME, list lists them)",
     "list（既定）・export・apply":
         "list (default), export, apply",
     "shortcuts.toml のパス（apply の既定は ~/.config/win/shortcuts.toml。export は省くと標準出力）":
         "Path of shortcuts.toml (apply defaults to ~/.config/win/shortcuts.toml; export writes to stdout if omitted)",
     "apply: 反映せず、変える内容だけ表示":
         "apply: show what would change without applying",
-    "apply: ファイルにない win-* の項目を消す（それ以外は消さない）":
-        "apply: remove win-* entries that are not in the file (other entries are kept)",
     "前面の窓を、別のモニタへ送る（位置と大きさの割合を保つ。next・prev・primary・モニタ名）":
         "Send the focused window to another monitor (keeping the proportions of its position and size; next, prev, primary or a monitor name)",
     "next（既定）・prev・primary・モニタの接続名（eDP-1 など）":
@@ -207,10 +203,6 @@ EN = {
         "Window spec: class or part of the title (case-insensitive), an ID of 5 or more digits, or a position or state such as @left or @prev (see win help). If omitted, the target is the focused window (when run from a terminal, that terminal). Extension commands (@command in {0}) can also be called as win NAME.",
     "キャンセル":
         "Cancel",
-    "設定する":
-        "Assign",
-    "解除する":
-        "Clear",
     "使用中のキーも押して調べる…":
         "Press a key to check whether it is in use...",
     "win の命令":
@@ -251,28 +243,12 @@ EN = {
         "Assign even if it conflicts with another",
     "GNOME の確認（ショートカットの無効化の許可）が出ます。許可すると、すでに使われているキーも押して確かめられます":
         "GNOME will ask for permission (to disable shortcuts). If you allow it, you can press keys that are already in use to check them",
-    "キーを解除しました":
-        "Key cleared",
     "変更":
         "Change",
-    "キーは、ここで一元管理します（GNOME の「カスタムショートカット」と同じ場所に書きます）。変更はすぐ保存され、反映まで数秒かかることがあります。":
-        "Keys are managed here (they are written to the same place as GNOME's \"Custom Shortcuts\"). Changes are saved immediately and may take a few seconds to take effect.",
-    "⚠ この命令は拡張に見つかりません（消すか、拡張を直してください）":
-        "⚠ This command was not found in the extensions (delete it, or fix the extension)",
-    "その他の自作ショートカット":
-        "Other custom shortcuts",
-    "win 以外で、自分で登録したものです。":
-        "Shortcuts for things other than win that you registered yourself.",
     "＋ 追加":
         "+ Add",
     "名前":
         "Name",
-    "コマンド（例: /usr/bin/ibus engine mozc-on）":
-        "Command (e.g. /usr/bin/ibus engine mozc-on)",
-    "ショートカットを編集":
-        "Edit shortcut",
-    "ショートカットを追加":
-        "Add shortcut",
     "よく使う操作に名前をつけて登録します。`win run 名前` で呼べて、入力欄（win prompt）の補完にも出ます。窓の並びは「セット」ページで保存します。キーは「ショートカット」ページで付けます。":
         "Register a name for an operation you use often. Call it with `win run NAME`; it also appears in the completion of the input box (win prompt). Save window arrangements on the \"Sets\" page. Assign keys on the \"Shortcuts\" page.",
     "登録したコマンド":
@@ -337,16 +313,10 @@ EN = {
         "Right margin",
     "配置の設定を保存しました":
         "Layout settings saved",
-    "キーを解除":
-        "Clear key",
     "名前とコマンドを編集":
         "Edit name and command",
-    "n 番目のタイルの窓へ（1〜9）":
-        "Window of tile n (1-9)",
     "名前とコマンドの両方を入力してください":
         "Enter both a name and a command",
-    "次へ（キーを設定）":
-        "Next (set the key)",
     "フォルダを開く":
         "Open folder",
     "再読み込み":
@@ -381,10 +351,6 @@ EN = {
         "Already in use: ",
     "キーの形式が読めません（例: <Super><Alt>m）":
         "Cannot read the key format (e.g. <Super><Alt>m)",
-    "{0} に設定しました（反映まで数秒かかることがあります）":
-        "Set to {0} (it may take a few seconds to take effect)",
-    "拡張":
-        "Extension",
     "実行":
         "Run",
     "編集":
@@ -445,10 +411,6 @@ EN = {
         "Saved layout \"{0}\"",
     "型「{0}」を削除しました":
         "Deleted layout \"{0}\"",
-    "このショートカットを削除しますか？":
-        "Delete this shortcut?",
-    "9 個のうち {0} 個にキーが付いています":
-        "{0} of 9 have keys assigned",
     "いま実行する":
         "Run now",
     "引数を省いて、いま実行する":
@@ -475,8 +437,6 @@ EN = {
         " (overwrite)",
     "タイル {0} 枚":
         "{0} tiles",
-    "追加しました":
-        "Added",
     "コマンドを削除しますか？":
         "Delete the command?",
     "拡張を読み直しました":
@@ -489,8 +449,6 @@ EN = {
         "\"{0}\" already exists.",
     "「{0}」を上書きしました（窓 {1} 枚）":
         "Overwrote \"{0}\" ({1} windows)",
-    "「{0}」を削除します。":
-        "This deletes \"{0}\".",
     "「{0}」と、それに付けたキーを削除します。":
         "This deletes \"{0}\" and the key assigned to it.",
     "前面の窓が見つかりません（-w で窓を指定してください）":
@@ -1023,10 +981,6 @@ EN = {
         "Choose a window and bring it to the front",
     "コマンドを入力して窓を操作":
         "Type a command to operate windows",
-    "前の窓へ（左手）":
-        "To the previous window (left hand)",
-    "次の窓へ（左手）":
-        "To the next window (left hand)",
     "直前の窓へ（交互に切り替える）":
         "To the previous window (switch back and forth)",
     "反対側のモニタの窓へ":
@@ -1049,16 +1003,8 @@ EN = {
         "Choose a layout and arrange windows",
     "選んだ窓を今の窓と同じ形にする":
         "Give the chosen window the same shape as the current one",
-    "次の窓へ（いまの並びの番号順）":
-        "To the next window (in the current arrangement's numbering)",
-    "前の窓へ（いまの並びの番号順）":
-        "To the previous window (in the current arrangement's numbering)",
     "win の設定を開く":
         "Open the win settings",
-    "# win のショートカット（GNOME のカスタムショートカット）。`win shortcuts apply` で GNOME に反映する。":
-        "# win shortcuts (GNOME custom shortcuts). Apply them to GNOME with `win shortcuts apply`.",
-    "# command の先頭の `win` は、反映のとき、導入した win の実体に置き換わる。":
-        "# A leading `win` in command is replaced with the installed win when applying.",
     "（未割り当て）":
         "(unassigned)",
     "キーの形式が読めません":
@@ -1071,20 +1017,10 @@ EN = {
         "No shortcut settings: {0} (to create them: win shortcuts export)",
     "ショートカットの設定を読めません: {0}: {1}":
         "Cannot read the shortcut settings: {0}: {1}",
-    "{0} 番目の項目に slug・binding・command が要ります: {1}":
-        "Entry {0} needs slug, binding and command: {1}",
     "slug が重複しています: {0}":
         "Duplicate slug: {0}",
-    "追加: {0}  {1}  {2}":
-        "add: {0}  {1}  {2}",
-    "自作: {0}":
-        "custom: {0}",
-    "更新: {0}  ":
-        "update: {0}  ",
     "・":
         ", ",
-    "削除: {0}":
-        "remove: {0}",
     "止めています":
         "off",
     "記録中":
@@ -1305,7 +1241,6 @@ EN = {
     "前の行": "Previous row",
     "先頭の行": "First row",
     "末尾の行": "Last row",
-    "行の既定の操作（実行・適用・キーの変更）": "Default action of the row (run, apply, change the key)",
     "行を編集": "Edit the row",
     "行を削除（確認あり）": "Delete the row (asks first)",
     "新規作成": "Create new",
@@ -1328,28 +1263,110 @@ EN = {
     "やり直しました: {0}（{1} 枚": "Redone: {0} ({1} windows",
     "やり直せる操作がありません": "Nothing to redo",
     "win mode": "win mode",
-    "win mode は、Super などのキーで入る、窓操作のモードです（GNOME Shell の拡張 win-mode）。ここでの変更はすぐ保存され、再ログインなしで反映されます。": "win mode is a window-control mode entered with a key such as Super (the GNOME Shell extension win-mode). Changes here are saved at once and take effect without logging out.",
     "win mode の拡張が古く、この設定に対応していません。`./install.sh --extension win-mode` で入れ直して、再ログインしてください。": "The installed win-mode extension is too old for these settings. Reinstall it with `./install.sh --extension win-mode` and log out and in.",
     "win mode の拡張が入っていません。`./install.sh --extension win-mode` で入れて、再ログインし、`gnome-extensions enable win-mode@local` で有効にしてください。": "The win-mode extension is not installed. Install it with `./install.sh --extension win-mode`, log out and in, then enable it with `gnome-extensions enable win-mode@local`.",
-    "win mode への入り方": "Entering win mode",
-    "Super の単押しを使わなくても、専用のキーで入れます。両方を使うこともできます。": "You can enter with a dedicated key instead of a single press of Super, or use both.",
-    "Super の単押しで win mode に入る": "Enter win mode with a single press of Super",
-    "オンにすると、Super の単押しは標準のアクティビティ画面を開かなくなります。オフなら、標準のままです。": "When on, a single press of Super no longer opens the standard Activities overview. When off, it stays as it is.",
-    "win mode に入るキー": "Key to enter win mode",
-    "Super の単押しとは別の、専用のキーです（空なら使いません）": "A dedicated key, separate from a single press of Super (not used if empty).",
-    "モードに入らず、直接使うキー": "Keys used directly, without entering the mode",
-    "モードの外で、そのまま効くキーです。": "These work as they are, outside the mode.",
     "モード中のキー": "Keys inside the mode",
     "モードに入っている間の 1 キーごとの割り当てです。自分の分は、ファイルに 1 行ずつ書きます（モードに入るたびに読み直されます）。": "Assignments of single keys while in the mode. Write your own, one per line, in a file (it is re-read each time you enter the mode).",
     "自分の割り当て": "My assignments",
-    "Super の単押しで win mode に入ります": "A single press of Super now enters win mode",
-    "Super の単押しは、標準のアクティビティ画面に戻りました": "A single press of Super is back to the standard Activities overview",
     "標準の割り当て（参照用）": "Default assignments (for reference)",
-    "{0} に設定しました": "Set to {0}",
-    "コマンドラインを開く": "Open the command line",
-    "win mode に入って、コマンド入力（:）を最初から開きます": "Enters win mode with the command line (:) already open",
-    "次の窓へ": "Next window",
-    "モードに入らずに、番号順で次の窓へ移ります（win nav next と同じ）": "Moves to the next window in numbered order, without entering the mode (same as win nav next)",
-    "前の窓へ": "Previous window",
-    "モードに入らずに、番号順で前の窓へ移ります（win nav prev と同じ）": "Moves to the previous window in numbered order, without entering the mode (same as win nav prev)",
+    "ショートカット（キーの割り当て）。list で一覧、export でファイルに書き出し、apply でファイルを反映、move で GNOME に書かれた win のキーを win mode の拡張へ移す":
+        "Shortcuts (key bindings). list shows them, export writes them to a file, apply applies a file, move moves win keys kept in GNOME into the win mode extension",
+    "list（既定）・export・apply・move":
+        "list (default), export, apply, move",
+    "apply: ファイルにない win の割り当てを消す（win 以外の GNOME のショートカットは消さない）":
+        "apply: remove win bindings not in the file (GNOME shortcuts for other commands are kept)",
+    "付ける":
+        "Add",
+    "Super の単押しにする":
+        "Use a tap of Super",
+    "キーを外しました":
+        "Keys removed",
+    "キーを付ける操作を選ぶ":
+        "Choose an action to bind",
+    "（まだ押していません）":
+        "(no key pressed yet)",
+    "Super を単独で押して離すと、win mode に入ります（標準のアクティビティ画面は開かなくなります）":
+        "Pressing and releasing Super alone enters win mode (the standard Activities overview no longer opens)",
+    "操作ごとに、キーをいくつでも付けられます。行の「＋」でキーを足し、キーの「×」で外します（最後のキーを外すと、行が消えます）。変更はすぐ保存されます。":
+        "Each action can have any number of keys. Add a key with the row's \"+\" and remove one with its \"×\" (removing the last key removes the row). Changes are saved immediately.",
+    "操作を絞り込む。一覧にないものは、コマンドをそのまま打つ（例: win send prev）":
+        "Filter actions. For anything not listed, type the command itself (e.g. win send prev)",
+    "一覧にないコマンドとして使う":
+        "Use as a command not in the list",
+    "選ぶと、続けてキーを押して付けます（↑↓ で選び、Enter）。":
+        "After choosing, press the key to bind (↑↓ to choose, Enter).",
+    "コマンド（例: win focus 'firefox?'、/usr/bin/ibus engine mozc-on）":
+        "Command (e.g. win focus 'firefox?', /usr/bin/ibus engine mozc-on)",
+    "win mode は、窓操作のモードです（GNOME Shell の拡張 win-mode）。モードに入るキー・モードの外で使うキーは、「ショートカット」ページで付けます。ここでは、モードに入っている間のキーを決めます。":
+        "win mode is a mode for operating windows (the GNOME Shell extension win-mode). Keys that enter the mode or work outside it are set on the Shortcuts page. This page sets the keys used while in the mode.",
+    "{0} を外しました":
+        "Removed {0}",
+    "操作を選んで、キーを付ける":
+        "Choose an action and bind a key",
+    "拡張へ移す":
+        "Move to the extension",
+    "キーを足す":
+        "Add a key",
+    "キーを全部外しますか？":
+        "Remove all keys?",
+    "外す":
+        "Remove",
+    "win の命令と、win 以外のコマンドは、互いに書き換えられません（キーを付け直してください）":
+        "A win command and a non-win command cannot be changed into each other (bind the keys again instead)",
+    "このキーを外す（{0}）":
+        "Remove this key ({0})",
+    "{0} を付けました":
+        "Bound {0}",
+    "⚠ {0}（この命令は win にありません。拡張を消したか、名前を変えたときに残ったキーです）":
+        "⚠ {0} (win has no such command; this key was left behind when an extension was deleted or renamed)",
+    "（まだありません。右上の「＋ 追加」から、操作を選んでキーを付けます）":
+        "(None yet. Use \"+ Add\" at the top right to choose an action and bind a key)",
+    "win のキーのうち {0} 個が、GNOME のショートカットに書かれています。win mode の拡張へ移すと、win の起動を待たずに動きます。":
+        "{0} win keys are kept in GNOME shortcuts. Moving them to the win mode extension makes them run without waiting for win to start.",
+    "「{0}」に付いたキー（{1} 個）を外します。":
+        "Removes the {1} keys bound to \"{0}\".",
+    "{0} 個のキーを移しました":
+        "Moved {0} keys",
+    "行の既定の操作（実行・適用・キーを足す）":
+        "Row's default action (run, apply, add a key)",
+    "win 以外":
+        "Not win",
+    "窓操作のモード（拡張 win-mode）に入る操作です。":
+        "Actions that enter the window mode (the win-mode extension).",
+    "win 以外のコマンドに付けたキーです（GNOME のカスタムショートカット）。":
+        "Keys bound to commands other than win (GNOME custom shortcuts).",
+    "win mode に入る・出る":
+        "Enter or leave win mode",
+    "win mode のコマンドラインを開く":
+        "Open the win mode command line",
+    "次の窓へ（番号順）":
+        "Next window (numbered order)",
+    "前の窓へ（番号順）":
+        "Previous window (numbered order)",
+    "元に戻した操作を、やり直す":
+        "Redo an undone action",
+    "# win のショートカット。`win shortcuts apply` で反映する（win の命令は win mode の拡張へ、ほかは GNOME のカスタムショートカットへ書く）。":
+        "# win shortcuts. Apply with `win shortcuts apply` (win commands go to the win mode extension, others to GNOME custom shortcuts).",
+    "# command の先頭の `win` は、導入した win を指す。slug は GNOME のカスタムショートカットの項目名（省くと自動で付く）。":
+        "# A leading `win` in command means the installed win. slug is the GNOME custom shortcut entry name (generated when omitted).",
+    "Super の単押し":
+        "Tap of Super",
+    "この操作には、win mode の拡張が要ります":
+        "This action needs the win mode extension",
+    "win mode の拡張が入っていないので、Super の単押しは使えません":
+        "The win mode extension is not installed, so a tap of Super cannot be used",
+    "追加: {0}  {1}":
+        "add: {0}  {1}",
+    "{0} 番目の項目に binding・command が要ります: {1}":
+        "entry {0} needs binding and command: {1}",
+    "名前: {0}  {1}":
+        "name: {0}  {1}",
+    "割り当て済み: {0}":
+        "bound: {0}",
+    "削除: {0}  {1}":
+        "remove: {0}  {1}",
+    "win mode の拡張が入っていない（または古い）ので、移せません":
+        "The win mode extension is not installed (or is old), so nothing can be moved",
+    "移しました: {0} 件":
+        "moved: {0}",
 }

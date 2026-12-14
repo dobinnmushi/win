@@ -1,4 +1,4 @@
-"""win mode（GNOME Shell 拡張 win-mode@local）の設定の読み書き。設定アプリの「win mode」ページが使う。
+"""win mode（GNOME Shell 拡張 win-mode@local）の設定の読み書き。設定アプリ（ショートカットのページと「win mode」ページ）と、shortcuts.py が使う。
 設定の実体は dconf の org.gnome.shell.extensions.win-mode（スキーマは拡張の schemas/ にある）。拡張は、変わると再ログインなしで反映する。
 モード中のキー割り当ては、~/.config/win/keys（拡張が、モードに入るたびに読み直す）。"""
 import os
@@ -12,13 +12,7 @@ EXT_NAME = "win-mode@local"
 INSTALLED = os.path.expanduser(f"~/.local/share/gnome-shell/extensions/{EXT_NAME}")
 REPO = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "extension", EXT_NAME))
 
-# 画面に出すキー。(スキーマのキー名, 題名, 説明)
-DIRECT_KEYS = (
-    ("open-cmdline", tr("コマンドラインを開く"), tr("win mode に入って、コマンド入力（:）を最初から開きます")),
-    ("nav-next", tr("次の窓へ"), tr("モードに入らずに、番号順で次の窓へ移ります（win nav next と同じ）")),
-    ("nav-prev", tr("前の窓へ"), tr("モードに入らずに、番号順で前の窓へ移ります（win nav prev と同じ）")),
-)
-NEW_KEYS = ("takeover-super", "enter-mode")           # 古い拡張（これらのキーがないスキーマ）を見分けるためのもの
+NEW_KEYS = ("takeover-super", "shortcuts", "names")            # 古い拡張（これらのキーがないスキーマ）を見分けるためのもの
 
 
 def keys_file():

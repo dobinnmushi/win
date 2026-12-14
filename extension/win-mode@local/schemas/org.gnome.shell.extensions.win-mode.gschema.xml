@@ -5,21 +5,13 @@
       <default>false</default>
       <summary>Super の単押しで win mode に入る（標準のアクティビティ画面は開かなくなる）</summary>
     </key>
-    <key name="enter-mode" type="as">
-      <default>[]</default>
-      <summary>win mode に入る（出る）専用のキー。Super の単押しを使わないときの入口</summary>
+    <key name="shortcuts" type="a(ss)">
+      <default>[('&lt;Super&gt;i', 'win mode :'), ('&lt;Super&gt;j', 'win nav next'), ('&lt;Super&gt;k', 'win nav prev')]</default>
+      <summary>モードの外で効くキーと、その win の命令（キー, 命令）。命令は `win …`。`win mode` はモードに入る・出る、`win mode :` はコマンドラインを開く</summary>
     </key>
-    <key name="open-cmdline" type="as">
-      <default>["&lt;Super&gt;i"]</default>
-      <summary>win mode に入って、コマンドラインを直接開く</summary>
-    </key>
-    <key name="nav-next" type="as">
-      <default>["&lt;Super&gt;j"]</default>
-      <summary>次の窓へ（win nav next と同じ）</summary>
-    </key>
-    <key name="nav-prev" type="as">
-      <default>["&lt;Super&gt;k"]</default>
-      <summary>前の窓へ（win nav prev と同じ）</summary>
+    <key name="names" type="a{ss}">
+      <default>{}</default>
+      <summary>shortcuts の命令の表示名（命令 → 名前）。設定アプリが使う（拡張は読まない）</summary>
     </key>
   </schema>
 </schemalist>

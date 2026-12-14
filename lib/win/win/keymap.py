@@ -34,7 +34,7 @@ LABELS = {
     "page_1": tr("ページ 1（ショートカット）"), "page_2": tr("ページ 2（コマンド）"), "page_3": tr("ページ 3（セット）"), "page_4": tr("ページ 4（型）"),
     "page_prev": tr("前のページ"), "page_next": tr("次のページ"),
     "row_down": tr("次の行"), "row_up": tr("前の行"), "row_first": tr("先頭の行"), "row_last": tr("末尾の行"),
-    "row_default": tr("行の既定の操作（実行・適用・キーの変更）"), "row_edit": tr("行を編集"), "row_delete": tr("行を削除（確認あり）"),
+    "row_default": tr("行の既定の操作（実行・適用・キーを足す）"), "row_edit": tr("行を編集"), "row_delete": tr("行を削除（確認あり）"),
     "new": tr("新規作成"), "filter": tr("一覧を絞り込む"), "help": tr("キー一覧"), "close": tr("窓を閉じる"),
 }
 GROUPS = ((tr("ページ"), ("page_1", "page_2", "page_3", "page_4", "page_prev", "page_next")),

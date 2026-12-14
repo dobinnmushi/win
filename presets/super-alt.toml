@@ -1,4 +1,4 @@
-# win の標準のショートカット（Super+Alt+文字キー）。`win shortcuts apply presets/super-alt.toml` で GNOME に反映する。
+# win の標準のショートカット（Super+Alt+文字キー）。`win shortcuts apply presets/super-alt.toml` で反映する（win mode の拡張があれば拡張へ、なければ GNOME のカスタムショートカットへ書く）。
 # 一部だけ使うときは、必要な項目を自分の shortcuts.toml にコピーして編集する。
 
 [[shortcut]]

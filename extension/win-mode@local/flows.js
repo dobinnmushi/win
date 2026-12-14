@@ -12,47 +12,56 @@ export function quote(s) {
 }
 
 export function routeNative(ext, argv) {
+    const flow = nativeFlow(argv);
+    if (!flow) return false;
+    flow(ext);
+    return true;
+}
+
+// argv の命令が、選択の小窓を開く流れなら、その流れ（ext を受け取る関数）。そうでなければ null。
+// モードの外のキーから呼ばれたときは、これに当たる命令を、win を起動して GTK の小窓で開く（extension.js の _runShortcut）。
+export function nativeFlow(argv) {
     const [cmd, ...rest] = argv;
     const positional = rest.filter(a => !a.startsWith('-'));
     const interactive = rest.some(a => a === '-i' || a === '--interactive');
     switch (cmd) {
     case 'here':
-        if (!positional.length) { here(ext); return true; }
+        if (!positional.length) return here;
         break;
     case 'pick':
-        if (!rest.length) { pick(ext); return true; }
+        if (!rest.length) return pick;
         break;
     case 'layout':
-        if (!positional.length && !interactive) { layout(ext, null); return true; }
-        if (interactive && positional.length === 1) { layout(ext, positional[0]); return true; }
+        if (!positional.length && !interactive) return ext => layout(ext, null);
+        if (interactive && positional.length === 1) return ext => layout(ext, positional[0]);
         break;
     case 'set':
-        if (!positional.length) { named(ext, 'sets', 'セット', 'set'); return true; }
+        if (!positional.length) return ext => named(ext, 'sets', 'セット', 'set');
         break;
     case 'run':
-        if (!positional.length) { named(ext, 'commands', '実行', 'run'); return true; }
+        if (!positional.length) return ext => named(ext, 'commands', '実行', 'run');
         break;
     case 'save':
-        if (!positional.length) { saveFlow(ext); return true; }
+        if (!positional.length) return saveFlow;
         break;
     case 'group':
         if (rest.length === 1) {
             switch (rest[0]) {
-            case 'select': named(ext, 'groups', 'グループ', 'group show'); return true;
-            case 'new': groupNew(ext); return true;
-            case 'add': groupAdd(ext); return true;
-            case 'remove': groupRemove(ext); return true;
-            case 'delete': groupDelete(ext); return true;
+            case 'select': return ext => named(ext, 'groups', 'グループ', 'group show');
+            case 'new': return groupNew;
+            case 'add': return groupAdd;
+            case 'remove': return groupRemove;
+            case 'delete': return groupDelete;
             default:
             }
         }
         break;
     case 'stack':
-        if (rest.includes('list')) { stackList(ext); return true; }
+        if (rest.includes('list')) return stackList;
         break;
     default:
     }
-    return false;
+    return null;
 }
 
 // ---- 窓の一覧 ----
