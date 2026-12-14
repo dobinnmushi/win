@@ -111,10 +111,10 @@ t('df は札で選んだ窓を閉じる（札は移動になれる）', () => {
     const r = one(mk().eng, ['d', 'f']);
     assert.equal(r.type, 'operate'); assert.equal(r.action.verb, 'close'); assert.equal(r.motion.verb, 'hint'); assert.equal(r.target, 'motion');
 });
-t('? の一覧で、f・F は「移る」に入る', () => {
+t('? の一覧で、f・F は「窓を選ぶ・移る」の「位置・札で」に入る', () => {
     const rows = helpRows(buildKeymap(defaults).map);
-    const f = rows.find(r => r.keys === 'f'); assert.equal(f.group, '移る');
-    assert.equal(rows.find(r => r.keys === 'F').group, '移る');
+    const f = rows.find(r => r.keys === 'f'); assert.equal(f.group, '窓を選ぶ・移る'); assert.equal(f.sub, '位置・札で'); assert.equal(f.custom, false);
+    assert.equal(rows.find(r => r.keys === 'F').group, '窓を選ぶ・移る');
 });
 t('d のあとのクリック（takeOperator）は、その操作を返して入力を捨てる', () => {
     const {eng} = mk();

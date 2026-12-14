@@ -49,37 +49,130 @@ export function describeSeq(tokens) {
 }
 
 
-// `?` の一覧に出す、動作の日本語の説明と分類。標準の割り当ての動作だけを載せる（自分で足した動作は「自分の割り当て」に、動作の文字をそのまま出す）。
-const DOC = {
-    'focus left': ['移る', '左の窓へ'], 'focus down': ['移る', '下の窓へ'], 'focus up': ['移る', '上の窓へ'], 'focus right': ['移る', '右の窓へ'],
-    'focus next': ['移る', '次の窓へ（並びの順）'], 'focus prev': ['移る', '前の窓へ（並びの順）'], 'focus last': ['移る', '直前にいた窓へ'],
-    'go first': ['移る', '最初の窓へ（3G は 3 番の窓）'], 'go last': ['移る', '最後の窓へ'],
-    'hint': ['移る', '窓に出る札の文字で選んで、モードを抜ける（df と札で、その窓を閉じる）'], 'hint stay': ['移る', '窓に出る札の文字で選ぶ（モードに残る）'],
-    'win pick': ['移る', '窓を名前で絞り込んで選ぶ'], 'mark set': ['移る', '今の窓に印を付ける（続けて印の名前 1 文字）'], 'mark jump': ['移る', '印の窓へ飛ぶ（続けて印の名前 1 文字）'],
-    'exit': ['決める・戻る', '今の窓に決めて、モードを抜ける'], 'cancel': ['決める・戻る', '元の窓に戻して、モードを抜ける'], 'undo': ['決める・戻る', '直前の操作を元に戻す（3u で 3 回）'], 'redo': ['決める・戻る', '元に戻した操作をやり直す'],
-    'monitor next': ['モニタ', '操作の対象のモニタを切り替える'], 'monitor prev': ['モニタ', '操作の対象のモニタを前へ'],
-    'operator close': ['窓の操作', '窓を閉じる（続けて移動。dj で下の窓、dd で今の窓）'], 'win min': ['窓の操作', '最小化'], 'win! max': ['窓の操作', '最大化して、モードを抜ける'],
-    'win layout': ['並べる', '型を選んで分割配置'], 'win here': ['並べる', '選んだ窓を、今の窓と同じ位置に重ねる'],
-    'win send prev': ['並べる', '前のモニタへ送る'], 'win send next': ['並べる', '次のモニタへ送る'],
-    'stack next': ['重なり・グループ', '重なりの次の層へ（2] で 2 層先）'], 'stack prev': ['重なり・グループ', '重なりの前の層へ'],
-    'loop stack next': ['重なり・グループ', '重なりの次の層へ（Python 経由）'], 'loop stack prev': ['重なり・グループ', '重なりの前の層へ（Python 経由）'],
-    'loop group next': ['重なり・グループ', '次のグループへ'], 'loop group prev': ['重なり・グループ', '前のグループへ'],
-    'win stack list': ['重なり・グループ', '重なりの層を一覧から選ぶ'], 'win group select': ['重なり・グループ', 'グループを選んで表示'],
-    'win group new': ['重なり・グループ', 'グループを作る（前面の窓が入る）'], 'win group add': ['重なり・グループ', 'グループに窓を足す'],
-    'win group remove': ['重なり・グループ', '選んでいる窓を、グループから外す'], 'win group delete': ['重なり・グループ', 'グループを消す（窓は閉じない）'],
-    'win set': ['保存・実行', '保存した窓の並び（セット）を適用'], 'win save': ['保存・実行', 'いまの窓の並びを、セットとして保存'], 'win run': ['保存・実行', '登録したコマンドを一覧から実行'],
-    'desktop next': ['デスクトップ', '次のデスクトップへ（3gt で 3 番）'], 'desktop prev': ['デスクトップ', '前のデスクトップへ'],
-    'cmdline': ['その他', 'コマンドラインを開く（Tab で補完）'], 'help': ['その他', 'このキー一覧'],
-};
-const DOC_ORDER = ['移る', '決める・戻る', 'モニタ', '窓の操作', '並べる', '重なり・グループ', '保存・実行', 'デスクトップ', 'その他', '自分の割り当て'];
+// `?` の一覧の分類（役割ごとの 2 段: 大きな分類 → 節）と、動作の日本語の説明。
+// 大きな分類の名前は、設定アプリのショートカット画面のグループ（lib/win/win/shortcuts.py の G_MOVE など）と同じものを使う
+// （「窓を選ぶ・移る」「窓を並べる・置く」「保存した並び（セット）」「コマンド」「win mode」）。モードにしかない操作（グループの編集）は、分類を足している。
+// 標準の割り当ての動作を、ここに書いた順に並べる。ここにない動作（自分で足したもの）は、HELP_INFER の前置きで分類を推し量り、
+// それでも決まらなければ「自分の割り当て」に入れる。どちらも説明の代わりに、動作の文字をそのまま出す。
+export const HELP_CUSTOM = '自分の割り当て';
+const HELP = [
+    ['窓を選ぶ・移る', [
+        ['方向・順番', [
+            ['focus left', '左の窓へ'], ['focus down', '下の窓へ'], ['focus up', '上の窓へ'], ['focus right', '右の窓へ'],
+            ['focus next', '次の窓へ（並びの順）'], ['focus prev', '前の窓へ（並びの順）'], ['focus last', '直前にいた窓へ'],
+            ['go first', '最初の窓へ（3G は 3 番の窓）'], ['go last', '最後の窓へ'],
+        ]],
+        ['位置・札で', [
+            ['hint', '窓に出る札の文字で選んで、モードを抜ける（df と札で、その窓を閉じる。窓のクリックでも選べる）'],
+            ['hint stay', '窓に出る札の文字で選ぶ（モードに残る）'],
+        ]],
+        ['名前・印で', [
+            ['win pick', '窓を名前で絞り込んで選ぶ'],
+            ['mark set', '今の窓に印を付ける（続けて印の名前 1 文字）'], ['mark jump', '印の窓へ飛ぶ（続けて印の名前 1 文字）'],
+        ]],
+        ['重なり・グループの中で', [
+            ['stack next', '重なりの次の層へ（2] で 2 層先）'], ['stack prev', '重なりの前の層へ'],
+            ['loop stack next', '重なりの次の層へ（Python 経由）'], ['loop stack prev', '重なりの前の層へ（Python 経由）'],
+            ['win stack list', '重なりの層を一覧から選ぶ'],
+            ['loop group next', '次のグループへ'], ['loop group prev', '前のグループへ'], ['win group select', 'グループを選んで表示'],
+        ]],
+        ['モニタ・デスクトップ', [
+            ['monitor next', '操作の対象のモニタを切り替える'], ['monitor prev', '操作の対象のモニタを前へ'],
+            ['desktop next', '次のデスクトップへ（3gt で 3 番）'], ['desktop prev', '前のデスクトップへ'],
+        ]],
+    ]],
+    ['窓を並べる・置く', [
+        ['型で並べる・重ねる', [
+            ['win layout', '型を選んで分割配置'], ['win here', '選んだ窓を、今の窓と同じ位置に重ねる'],
+        ]],
+        ['別のモニタへ送る', [
+            ['win send prev', '前のモニタへ送る'], ['win send next', '次のモニタへ送る'],
+        ]],
+        ['最小化・最大化・閉じる', [
+            ['win min', '最小化'], ['win! max', '最大化して、モードを抜ける'],
+            ['operator close', '窓を閉じる（続けて移動。dj で下の窓、dd で今の窓）'],
+        ]],
+        ['元に戻す・やり直す', [
+            ['undo', '直前の操作を元に戻す（3u で 3 回）'], ['redo', '元に戻した操作をやり直す'],
+        ]],
+    ]],
+    ['保存した並び（セット）', [
+        ['', [['win set', '保存した窓の並び（セット）を適用'], ['win save', 'いまの窓の並びを、セットとして保存']]],
+    ]],
+    ['グループを作る・直す', [
+        ['', [
+            ['win group new', 'グループを作る（前面の窓が入る）'], ['win group add', 'グループに窓を足す'],
+            ['win group remove', '選んでいる窓を、グループから外す'], ['win group delete', 'グループを消す（窓は閉じない）'],
+        ]],
+    ]],
+    ['コマンド', [
+        ['', [['cmdline', 'コマンドラインを開く（Tab で補完）'], ['win run', '登録したコマンドを一覧から実行']]],
+    ]],
+    ['win mode', [
+        ['', [
+            ['exit', '今の窓に決めて、モードを抜ける'], ['cancel', '元の窓に戻して、モードを抜ける'], ['help', 'このキー一覧'],
+        ]],
+    ]],
+];
+// 自分で足した動作の分類の推し量り（動作の文字の前置き → [分類, 節]。長い前置きを先に見る）。win! は win と同じに扱う。
+const HELP_INFER = [
+    ['win group select', '窓を選ぶ・移る', '重なり・グループの中で'], ['win group next', '窓を選ぶ・移る', '重なり・グループの中で'],
+    ['win group prev', '窓を選ぶ・移る', '重なり・グループの中で'], ['win group', 'グループを作る・直す', ''],
+    ['win stack', '窓を選ぶ・移る', '重なり・グループの中で'], ['loop', '窓を選ぶ・移る', '重なり・グループの中で'], ['stack', '窓を選ぶ・移る', '重なり・グループの中で'],
+    ['win focus', '窓を選ぶ・移る', '方向・順番'], ['win nav', '窓を選ぶ・移る', '方向・順番'], ['focus', '窓を選ぶ・移る', '方向・順番'], ['go', '窓を選ぶ・移る', '方向・順番'],
+    ['hint', '窓を選ぶ・移る', '位置・札で'],
+    ['win pick', '窓を選ぶ・移る', '名前・印で'], ['mark', '窓を選ぶ・移る', '名前・印で'],
+    ['monitor', '窓を選ぶ・移る', 'モニタ・デスクトップ'], ['desktop', '窓を選ぶ・移る', 'モニタ・デスクトップ'],
+    ['win layout', '窓を並べる・置く', '型で並べる・重ねる'], ['win here', '窓を並べる・置く', '型で並べる・重ねる'],
+    ['win send', '窓を並べる・置く', '別のモニタへ送る'],
+    ['win min', '窓を並べる・置く', '最小化・最大化・閉じる'], ['win max', '窓を並べる・置く', '最小化・最大化・閉じる'],
+    ['win close', '窓を並べる・置く', '最小化・最大化・閉じる'], ['operator close', '窓を並べる・置く', '最小化・最大化・閉じる'],
+    ['win undo', '窓を並べる・置く', '元に戻す・やり直す'], ['win redo', '窓を並べる・置く', '元に戻す・やり直す'],
+    ['undo', '窓を並べる・置く', '元に戻す・やり直す'], ['redo', '窓を並べる・置く', '元に戻す・やり直す'],
+    ['win set', '保存した並び（セット）', ''], ['win save', '保存した並び（セット）', ''],
+    ['win run', 'コマンド', ''], ['win prompt', 'コマンド', ''], ['cmdline', 'コマンド', ''],
+];
+const DOC = new Map();
+HELP.forEach(([cat, subs]) => subs.forEach(([sub, items]) => items.forEach(([action, text]) => DOC.set(action, {cat, sub, text}))));
 
-// 割り当ての表から、`?` の一覧の行（{keys, text, group}）を、分類の順に作る
+// 自分で足した動作の [分類, 節]（決まらなければ null）
+export function inferHelpPlace(action) {
+    const a = action.trim().replace(/^win!(\s|$)/, 'win$1');
+    for (const [pre, cat, sub] of HELP_INFER)
+        if (a === pre || a.startsWith(pre + ' ')) return [cat, sub];
+    return null;
+}
+
+// 割り当ての表から、`?` の一覧の中身を作る:
+//   [{title, subs: [{title, rows: [{keys: ['h', '<C-h>'], text, action, custom}]}]}]
+// 同じ動作に付いたキーは 1 行にまとめる（キーは割り当ての順）。分類・節・行は HELP の順。自分で足した動作は、その節の後ろに付ける。
+// 中身のない分類・節は出さない。
+export function helpSections(map) {
+    const byAction = new Map();
+    for (const e of map.values()) {
+        const a = e.action.text;
+        if (!byAction.has(a)) byAction.set(a, []);
+        byAction.get(a).push(describeSeq(e.seq));
+    }
+    const out = HELP.map(([cat, subs]) => ({title: cat, subs: subs.map(([sub, items]) => ({
+        title: sub,
+        rows: items.filter(([a]) => byAction.has(a)).map(([a, text]) => ({keys: byAction.get(a), text, action: a, custom: false})),
+    }))}));
+    out.push({title: HELP_CUSTOM, subs: [{title: '', rows: []}]});
+    for (const [a, keys] of byAction) {
+        if (DOC.has(a)) continue;
+        const place = inferHelpPlace(a) || [HELP_CUSTOM, ''];
+        const cat = out.find(c => c.title === place[0]);
+        const sub = cat.subs.find(s => s.title === place[1]);
+        sub.rows.push({keys, text: a, action: a, custom: true});
+    }
+    return out.map(c => ({title: c.title, subs: c.subs.filter(s => s.rows.length)})).filter(c => c.subs.length);
+}
+
+// 一覧を平らにした行（{keys: 'h <C-h>', text, group: 分類, sub: 節, action, custom}）。分類・節の順。
 export function helpRows(map) {
-    const rows = [...map.values()].map(e => {
-        const d = DOC[e.action.text];
-        return {keys: describeSeq(e.seq), text: d ? d[1] : e.action.text, group: d ? d[0] : '自分の割り当て', action: e.action.text};
-    });
-    return DOC_ORDER.flatMap(g => rows.filter(r => r.group === g));
+    return helpSections(map).flatMap(c => c.subs.flatMap(s => s.rows.map(r =>
+        ({keys: r.keys.join(' '), text: r.text, group: c.title, sub: s.title, action: r.action, custom: r.custom}))));
 }
 
 // 動作の文字列 → {kind, verb, args, text}
