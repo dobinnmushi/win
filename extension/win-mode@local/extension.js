@@ -20,17 +20,21 @@ import {Picker} from './picker.js';
 import {runBareKeyShortcut} from './barekeys.js';
 import * as Background from 'resource:///org/gnome/shell/ui/background.js';
 import {ensureApps, nativeFlow, quote, routeNative} from './flows.js';
+import {assignHints, monitorInDirection, naturalLayout, pickInDirection} from './positions.js';
 
 const SHRINK = 0.95;       // 窓を縮める割合（左上を基準に縮める）
 const LAYER_SCALE = 0.92;  // 画面全体を縮める割合（基準のモニタの中心に向けて。窓や影が、隣のモニタへはみ出さないように）
 const PEEK = 14;           // スタックの下の層を、右下へずらす量（px）
 const MAX_PEEK = 3;        // 覗かせる層の最大数（それ以上は枚数で示す）
 const CHECK_SECONDS = 2;   // 窓の並びが変わっていないか確かめる間隔（変わっていれば、前もって取り直す）
-const HINT = 'hjkl 移る  Tab 直前  3G 番号  dj 閉じる  m 最小化  M 最大化  t 配置  o 重ねる  / 検索  HL 送る  [ ] 層  Space モニタ  u 戻す  C-r やり直し  : コマンド  ? 一覧  Esc 戻る';
+const HINT = 'hjkl 移る  f 札で選ぶ  Tab 直前  3G 番号  dj 閉じる  m 最小化  M 最大化  t 配置  o 重ねる  / 検索  HL 送る  [ ] 層  Space モニタ  u 戻す  C-r やり直し  : コマンド  ? 一覧  Esc 戻る';
 const CELL_PAD = 8;        // 重なり（スタック）の枠の内側の余白（px）
 const CELL_GAP = 10;       // 重なりの中で、窓の複製どうしの間隔
 const LABEL_H = 26;        // 窓の複製の上に出す名前の札の高さ
 const SPREAD_MARGIN = {left: 40, right: 40, top: 70, bottom: 90};     // 並べ直して見せるとき、モニタの端に残す余白
+const DIRECTIONS = ['left', 'right', 'up', 'down'];
+// 窓の複製を 2 回クリックしたとみなす間隔（ミリ秒）。デスクトップの設定があればそれを使う
+const doubleClickMs = () => { try { return Clutter.Settings.get_default().double_click_time || 400; } catch (_e) { return 400; } };
 // 拡張の中の部品では扱えず、旧来の GTK の小窓を開く命令。これだけは、実行のあいだモードのキーの専有と画面を外す
 const GUI_COMMANDS = new Set(['config', 'prompt', 'place']);
 
@@ -330,6 +334,9 @@ export default class WinMode extends Extension {
 
     _leave() {
         this._token = null;
+        this._hints = null;                // 札の部品は root と一緒に壊れる
+        this._enterFrom = null;
+        this._lastClick = null;
         if (this._monOverride !== null && this._monOverride !== undefined) { this._monOverride = null; this._helper?.request({op: 'monitor'}).catch(() => {}); }
         this._shades = null;
         this._monChip = this._emptyLabel = null;
@@ -461,6 +468,7 @@ export default class WinMode extends Extension {
         if (runBareKeyShortcut(ev.get_key_symbol())) return Clutter.EVENT_STOP;      // 変換・無変換など（モード中は GNOME のショートカットが止まるので、ここで実行する）
         const name = keyName(ev);
         if (name === null) return Clutter.EVENT_STOP;
+        if (this._hints) { this._hintKey(name); return Clutter.EVENT_STOP; }      // 札の文字を打っているところ（f のあと）
         if (this._data) this._feed(name);
         else this._pending.push(name);
         return Clutter.EVENT_STOP;           // モード中のキーは、すべてモードが受け取る
@@ -473,7 +481,7 @@ export default class WinMode extends Extension {
             else if (r.type === 'run') this._runAction(r);
             else if (r.type === 'operate') this._operate(r);
         }
-        if (this._pendingLabel) {
+        if (this._pendingLabel && !this._hints) {                     // 札を出しているあいだは、札の案内を残す
             this._pendingLabel.text = this._engine.label;
             this._pendingLabel.visible = !!this._engine.label;           // 空のときは隠す（暗い四角が残らないように）
         }
@@ -485,8 +493,12 @@ export default class WinMode extends Extension {
         case 'go': {
             const i = this._resolve(action, count);
             if (i >= 0 && i !== this._sel) this._select(i);
+            else if (i < 0 && action.verb === 'focus' && DIRECTIONS.includes(action.args[0])) this._crossMonitor(action.args[0]);   // 端で hjkl: その向きのモニタへ
             break;
         }
+        case 'hint':          // f: 札の窓へ移ってモードを抜ける。F（hint stay）: 選んでモードに残る
+            this._startHints(it => { this._goToWindow(it.id); if (action.args[0] !== 'stay' && this._root) this._leave(); });
+            break;
         case 'exit': this._leave(); break;
         case 'cancel': { const o = this._origin; this._leave(); if (o) o.activate(global.get_current_time()); break; }
         case 'cmdline': this._cmd.open(action.args.length ? `${action.args.join(' ')} ` : ''); break;      // 引数があれば、入力欄に先に入れて開く（例: map S cmdline save）
@@ -506,11 +518,144 @@ export default class WinMode extends Extension {
 
     _operate({action, count, motion, target}) {
         if (action.verb !== 'close') { this._notify(`知らない操作です: ${action.verb}`); return; }
+        if (motion && motion.verb === 'hint') {              // df: 札で選んだ窓に作用する
+            this._startHints(it => this._applyOperator(action, it.id));
+            return;
+        }
         const i = target === 'current' ? this._sel : this._resolve(motion, count);
         if (i < 0 || !this._tiles[i]) { this._notify('その先に窓がありません'); return; }
-        const a = this._actors.get(this._tiles[i].top);
+        this._applyOperator(action, this._tiles[i].top);
+    }
+
+    // 操作を、窓 id に行う（いまは close だけ）
+    _applyOperator(action, id) {
+        if (action.verb !== 'close') { this._notify(`知らない操作です: ${action.verb}`); return; }
+        const a = this._actors && this._actors.get(id);
         if (a) a.meta_window.delete(global.get_current_time());
         this._refreshSoon(1200);
+    }
+
+    // ---- 札（f）: 窓ごとに 1 文字の札を出し、その文字で窓を選ぶ（§15） ----
+    // 札の文字は、窓の画面上の位置に近いキーボード上のキー（positions.js の assignHints）。重なりの中の窓にも、それぞれ札が付く。
+
+    _startHints(onPick) {
+        this._endHints();
+        const items = [];
+        (this._tiles || []).forEach((tile, ti) => {
+            for (const id of tile.layers) {
+                const th = tile.thumbs.get(id);
+                if (th) items.push({ti, id, th});
+            }
+        });
+        if (!items.length) { this._notify('札を付ける窓がありません'); return; }
+        const m = this._mon;
+        const labels = assignHints(items.map(({th}) => [(th.x + th.w / 2 - m.x) / m.width, (th.y + th.h / 2 - m.y) / m.height]));
+        items.forEach((it, k) => {
+            it.label = labels[k];
+            const a = it.actor = new St.Label({style_class: 'winmode-hintkey', text: it.label.toUpperCase(), reactive: true});
+            a.connect('button-release-event', (_a, ev) => this._onThumbClick(it.id, ev));
+            this._layer.add_child(a);
+            const [, w] = a.get_preferred_width(-1), [, h] = a.get_preferred_height(-1);
+            a.set_position(Math.round(it.th.x + (it.th.w - w) / 2), Math.round(it.th.y + (it.th.h - h) / 2));
+        });
+        this._hints = {items, typed: '', onPick};
+        this._showHintState();
+    }
+
+    _showHintState() {
+        const h = this._hints;
+        if (!h) return;
+        for (const it of h.items) {
+            const on = it.label.startsWith(h.typed);
+            it.actor.visible = on;
+            it.actor.text = (h.typed ? it.label.slice(h.typed.length) : it.label).toUpperCase();
+        }
+        if (this._pendingLabel) {
+            this._pendingLabel.text = `札の文字${h.typed ? `: ${h.typed}` : ''}   （Esc で取り消し）`;
+            this._pendingLabel.visible = true;
+        }
+    }
+
+    _endHints() {
+        const h = this._hints;
+        this._hints = null;
+        if (h) for (const it of h.items) it.actor.destroy();
+        if (this._pendingLabel) { this._pendingLabel.text = ''; this._pendingLabel.visible = false; }
+    }
+
+    // 札を打っているあいだのキー。Esc で取り消し、BackSpace で 1 文字戻す。当たる札が 1 つに決まったら、その窓を選ぶ。
+    _hintKey(name) {
+        const h = this._hints;
+        if (name === 'Escape') { this._endHints(); return; }
+        if (name === 'BackSpace') { h.typed = h.typed.slice(0, -1); this._showHintState(); return; }
+        if (name.length !== 1) return;
+        const typed = h.typed + name.toLowerCase();
+        const match = h.items.filter(it => it.label.startsWith(typed));
+        if (!match.length) { this._notify(`札 ${typed.toUpperCase()} はありません`); return; }
+        if (match.length === 1 && match[0].label === typed) {
+            this._endHints();
+            h.onPick(match[0]);
+            return;
+        }
+        h.typed = typed;
+        this._showHintState();
+    }
+
+    // ---- マウス: 窓の複製をクリックで選ぶ（キーの割り当てを覚えなくても、位置で選べるように） ----
+    //   1 回: その窓を選ぶ（モードに残る。F と同じ）  2 回: 選んでモードを抜ける（Enter と同じ）
+    //   札を出しているとき（f・df のあと）: 札を打つ代わりに、その窓を選ぶ
+    //   操作を待っているとき（d のあと）: その窓に操作する（d のあとにクリックで、その窓を閉じる）
+    _onThumbClick(id, ev) {
+        if (ev.get_button() !== Clutter.BUTTON_PRIMARY || !this._root) return Clutter.EVENT_PROPAGATE;
+        if (this._hints) {
+            const h = this._hints, it = h.items.find(x => x.id === id);
+            this._endHints();
+            if (it) h.onPick(it);
+            return Clutter.EVENT_STOP;
+        }
+        const op = this._engine.takeOperator();
+        if (op) {
+            if (this._pendingLabel) this._pendingLabel.visible = false;
+            this._applyOperator(op.action, id);
+            return Clutter.EVENT_STOP;
+        }
+        this._engine.reset();
+        if (this._pendingLabel) this._pendingLabel.visible = false;
+        const now = GLib.get_monotonic_time() / 1000;
+        const dbl = this._lastClick && this._lastClick.id === id && now - this._lastClick.t < doubleClickMs();
+        this._lastClick = dbl ? null : {id, t: now};
+        this._goToWindow(id);
+        if (dbl && this._root) this._leave();
+        return Clutter.EVENT_STOP;
+    }
+
+    // ---- hjkl でモニタの端を越える: その向きのモニタを対象にし、来た窓と縦（横）の範囲が重なる、入り口に近い窓を選ぶ ----
+    async _crossMonitor(dir) {
+        const n = global.display.get_n_monitors();
+        if (n < 2 || !this._mon) return;
+        const geoms = [...Array(n).keys()].map(i => global.display.get_monitor_geometry(i));
+        const idx = monitorInDirection(geoms, this._mon.index, dir);
+        if (idx < 0) return;
+        const tile = this._tiles && this._tiles[this._sel];
+        const m = this._mon;
+        const from = tile ? tile.real : [m.x + m.width / 2, m.y + m.height / 2, 1, 1];
+        const token = this._token;
+        this._monOverride = idx;
+        const g = geoms[idx];
+        try { await this._helper.request({op: 'monitor', x: g.x, y: g.y}); } catch (e) { this._notify(e.message.split('\n')[0]); return; }
+        if (this._token !== token || !this._root) return;
+        this._enterFrom = {rect: from, dir};
+        await this._refreshNow();
+    }
+
+    // タイルの添字 → 最近使った順（0 がいちばん最近）。hjkl で同じ近さの窓が複数あるとき、最近使った窓を選ぶため
+    _mruRank() {
+        const rank = new Map();
+        global.display.get_tab_list(Meta.TabList.NORMAL, global.workspace_manager.get_active_workspace()).forEach((w, k) => {
+            const i = this._tiles.findIndex(t => t.layers.includes(w.get_id()));
+            if (i >= 0 && !rank.has(i)) rank.set(i, k);
+        });
+        return rank;
     }
 
     // デスクトップの切り替え。next は、回数があればその番号のデスクトップへ（3gt）。prev は回数ぶん戻る。切り替えたら、モードを抜ける。
@@ -718,11 +863,12 @@ export default class WinMode extends Extension {
             return arg === 'first' ? 0 : n - 1;
         }
         const steps = count ?? 1;
-        if (['left', 'right', 'up', 'down'].includes(arg)) {
+        if (DIRECTIONS.includes(arg)) {
             if (this._sel < 0) return 0;
             let cur = this._sel;
+            const rects = tiles.map(t => t.rect), rank = this._mruRank();
             for (let s = 0; s < steps; s++) {
-                const nx = this._neighbor(arg, cur);
+                const nx = pickInDirection(rects[cur], rects, arg, {skip: cur, rank});
                 if (nx < 0) break;
                 cur = nx;
             }
@@ -734,24 +880,6 @@ export default class WinMode extends Extension {
         }
         if (arg === 'last') return this._lastWindowTile();
         return -1;
-    }
-
-    // from から見て、その向きにいちばん近いタイル。主な向きの距離 + 直交する向きのずれの 2 倍で比べる。
-    _neighbor(dir, from) {
-        const t = this._tiles;
-        const c = r => [r[0] + r[2] / 2, r[1] + r[3] / 2];
-        const [cx, cy] = c(t[from].rect);
-        let best = -1, bestScore = Infinity;
-        t.forEach((tile, i) => {
-            if (i === from) return;
-            const [x, y] = c(tile.rect);
-            const dx = x - cx, dy = y - cy;
-            const [along, across] = {right: [dx, dy], left: [-dx, dy], down: [dy, dx], up: [-dy, dx]}[dir];
-            if (along <= 0) return;
-            const score = along + 2 * Math.abs(across);
-            if (score < bestScore) { best = i; bestScore = score; }
-        });
-        return best;
     }
 
     // 直前に使っていた窓（前面の窓の 1 つ前）のいるタイル
@@ -839,7 +967,9 @@ export default class WinMode extends Extension {
 
     // 窓の複製を、枠 fr（窓の外枠）が th（x, y, w, h, s=倍率）に収まるように置く。actor の位置（影を含む）を基準に、縮める。
     _clone(actor, fr, th) {
-        const c = new Clutter.Clone({source: actor});
+        const c = new Clutter.Clone({source: actor, reactive: true});           // クリックで選べるように（_onThumbClick）
+        const id = actor.meta_window.get_id();
+        c.connect('button-release-event', (_a, ev) => this._onThumbClick(id, ev));
         c.set_pivot_point(0, 0);
         c.set_position(th.x + th.s * (actor.x - fr.x), th.y + th.s * (actor.y - fr.y));
         c.set_size(actor.width, actor.height);
@@ -856,7 +986,10 @@ export default class WinMode extends Extension {
         if (!redraw) {
             const keys = this._pending;
             this._pending = [];
-            for (const k of keys) this._feed(k);
+            for (const k of keys) {
+                if (this._hints) this._hintKey(k);         // f のあとに打った札の文字（描く前に打たれたもの）
+                else this._feed(k);
+            }
         }
     }
 
@@ -868,7 +1001,7 @@ export default class WinMode extends Extension {
     }
 
     // 各タイルの置き場所（cell）を決める。窓が互いに重なっていなければ、窓のある位置のまま。
-    // 部分的に重なった窓があるときは、上の窓しか見えなくなってしまうので、モニタ全体に並べ直して、全部が見えるようにする（重なり＝スタックの中身は、そのまま保つ）。
+    // 部分的に重なった窓があるときは、上の窓しか見えなくなってしまうので、元の位置関係を保ったまま押し離して、全部が見えるようにする（重なり＝スタックの中身は、そのまま保つ）。
     // 返り値は、並べ直したか。
     _layoutCells(tiles) {
         const spread = tiles.some((a, i) => tiles.some((b, j) => j > i && this._overlaps(a.real, b.real)));
@@ -876,20 +1009,12 @@ export default class WinMode extends Extension {
             for (const t of tiles) t.cell = {x: t.real[0], y: t.real[1], w: t.real[2], h: t.real[3]};
             return false;
         }
-        const m = this._mon, n = tiles.length;
+        // 並べ直しは、窓を元の位置関係のまま押し離して、全体を縮める（positions.js の naturalLayout。§15）。
+        // 以前は格子に並べ直していたが、窓の位置が変わって見え、位置で操作するときに探しにくかった。
+        const m = this._mon;
         const R = {x: m.x + SPREAD_MARGIN.left, y: m.y + SPREAD_MARGIN.top, w: m.width - SPREAD_MARGIN.left - SPREAD_MARGIN.right, h: m.height - SPREAD_MARGIN.top - SPREAD_MARGIN.bottom};
-        const cols = Math.max(1, Math.min(n, Math.round(Math.sqrt(n * R.w / R.h))));
-        const rows = Math.ceil(n / cols);
-        // 元の位置の読み順（上の段から、左から右）で、行ごとに分けて並べる
-        const byY = [...tiles].sort((a, b) => (a.real[1] + a.real[3] / 2) - (b.real[1] + b.real[3] / 2));
-        const order = [];
-        for (let r = 0; r < rows; r++)
-            order.push(...byY.slice(r * cols, (r + 1) * cols).sort((a, b) => (a.real[0] + a.real[2] / 2) - (b.real[0] + b.real[2] / 2)));
-        const gap = 24, cw = (R.w - gap * (cols - 1)) / cols, ch = (R.h - gap * (rows - 1)) / rows;
-        order.forEach((t, k) => {
-            const c = k % cols, r = Math.floor(k / cols);
-            t.cell = {x: R.x + c * (cw + gap), y: R.y + r * (ch + gap), w: cw, h: ch};
-        });
+        const {cells} = naturalLayout(tiles.map(t => t.real), R);
+        tiles.forEach((t, k) => { t.cell = cells[k]; });
         return true;
     }
 
@@ -923,6 +1048,8 @@ export default class WinMode extends Extension {
     }
 
     _draw(data) {
+        if (this._hints) this._hints = null;              // 札は描き直しで消える（窓が動いたら、札を打ち直す）
+        if (this._pendingLabel && !this._engine?.active) this._pendingLabel.visible = false;
         this._layer.destroy_all_children();
         this._data = data;
         this._actors = this._actorById();
@@ -983,6 +1110,11 @@ export default class WinMode extends Extension {
         // 初めの選択は、前面の窓のいるタイル。モニタを切り替えたときは、そのモニタで最近使った窓のタイル（なければ選ばない）
         this._sel = -1;
         let i0 = this._tiles.findIndex(t => t.layers.includes(data.focus));
+        if (this._enterFrom) {                          // hjkl でモニタの端を越えて来た: 来た窓から見て、その向きにある窓
+            const e = this._enterFrom;
+            this._enterFrom = null;
+            i0 = pickInDirection(e.rect, this._tiles.map(t => t.real), e.dir, {rank: this._mruRank()});
+        }
         if (i0 < 0 && this._pickRecent) {
             for (const w of global.display.get_tab_list(Meta.TabList.NORMAL, global.workspace_manager.get_active_workspace())) {
                 i0 = this._tiles.findIndex(t => t.layers.includes(w.get_id()));

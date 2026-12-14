@@ -48,3 +48,10 @@
 
 .winmode-cmd-mark { color: rgba(255, 255, 255, 0.35); font-size: 15px; padding-right: 10px; }
 .winmode-cmd-mark.on { color: #78aeed; font-weight: bold; }
+
+/* 札（f）: 窓の中央に出す、選ぶための文字。白い窓の上でも、暗い窓の上でも読めるよう、黄色の札にする */
+.winmode-hintkey {
+    color: #0b1020; background-color: #f5c211; font-weight: bold; font-size: 40px; font-family: monospace;
+    border-radius: 12px; padding: 6px 22px; border: 2px solid rgba(11, 16, 32, 0.6);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+}
