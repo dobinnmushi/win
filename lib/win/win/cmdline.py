@@ -32,6 +32,7 @@ from .groups import load_groups
 from .i18n import tr
 from .layouts import compute_rects, resolve_layout
 from .lsp import WinLsp
+from . import placement
 from .prompt import SUBCOMMANDS, load_history, prompt_execute, suggest
 from .screen import _DEFAULT_SCREEN, all_screens, default_screen, find_screen, load_config, screen_at, use_screen
 from .sets import set_summary
@@ -47,6 +48,7 @@ class CmdLine:
         self.wc = WindowCalls()
         self.win_ids = {}                         # 候補の挿入文字列 → 窓の ID（窓を指す候補の、画面でのプレビューに使う）
         self.monitor = None                       # 拡張が固定した基準のモニタの左上 (x, y)。None なら、前面の窓のいるモニタ
+        self.deferred = None                      # いま実行した layout が後回しにした確かめ（job(cancel)）。答えたあとに走らせる
 
     def refresh_windows(self):
         try:
@@ -89,11 +91,20 @@ class CmdLine:
             return {"kind": "error", "text": tr("知らない命令です: {0}").format(argv[0]) + (tr("（近い命令: {0}）").format(" ".join(near)) if near else "")}
         if via == "key" and argv:
             record(argv[0], via="key")
-        kind, text = prompt_execute(self.wc, line, settle=0)
+        defer = bool(argv) and argv[0] == "layout"    # 打った layout だけ（セット・登録コマンドの中の layout は、続く配置と食い違わないよう、これまでどおり待つ）
+        if defer:
+            placement.DEFER_POST_CHECK = self._keep_deferred
+        try:
+            kind, text = prompt_execute(self.wc, line, settle=0)
+        finally:
+            placement.DEFER_POST_CHECK = None
         text = text or ""
         if kind == "error" and text.startswith("usage:"):           # 引数の誤り: usage の行は省き、理由の行だけ
             text = re.sub(r"^.*?error: ", "", text.strip().splitlines()[-1])
         return {"kind": kind, "text": text}
+
+    def _keep_deferred(self, job):
+        self.deferred = job
 
     # ---- 窓の並び・一覧 ----
 
@@ -234,6 +245,20 @@ class CmdLine:
 READ_DURING_RUN = ("slots",)
 
 
+# 窓を動かさない命令。これ以外の命令（知らない語・拡張の命令も）は、layout が後回しにした確かめを止めてから実行する
+# （確かめが、直後の命令で動かした窓を、layout の枠へ戻さないように）。
+KEEPS_POSITIONS = frozenset(("list", "slots", "layouts", "focus", "nav", "stats", "help", "desktop", "pick", "config", "shortcuts", "lsp"))
+
+
+def moves_windows(line):
+    try:
+        argv = shlex.split(line)
+    except ValueError:
+        return True
+    argv = argv[1:] if argv and argv[0] == "win" else argv
+    return bool(argv) and argv[0] not in KEEPS_POSITIONS
+
+
 def run_cmdline():
     sys.argv = sys.argv[:1]                   # cli.main は sys.argv の先頭を見て _cmdline などへ振り分けるので、命令を中で実行するとき入れ子にならないよう外す
     cl = CmdLine()
@@ -252,17 +277,45 @@ def run_cmdline():
             out.write(json.dumps(res, ensure_ascii=False) + "\n")
             out.flush()
 
+    checking = [None, None]                   # 後回しにした確かめ: [スレッド, 止める合図]
+
+    def stop_checking():
+        th, cancel = checking
+        if th is not None:
+            cancel.set()
+            th.join()
+            checking[:] = [None, None]
+
+    def start_checking(job):
+        def body():
+            try:
+                job(cancel)
+            except Exception:                         # 確かめの失敗（窓が閉じたなど）は、知らせる先がないので捨てる
+                pass
+        cancel = threading.Event()
+        th = threading.Thread(target=body, daemon=True)
+        checking[:] = [th, cancel]
+        th.start()
+
     def worker():
         while True:
             req = jobs.get()
             if req is None:
+                th = checking[0]
+                if th is not None:
+                    th.join()                     # 終わる前に、残りの確かめは最後まで行う
                 return
             if req.get("op") == "run":
+                if moves_windows(req.get("line", "")):
+                    stop_checking()
                 running.set()
             try:
                 answer(req, lambda: cl.handle(req))
             finally:
                 running.clear()
+                if cl.deferred is not None:
+                    job, cl.deferred = cl.deferred, None
+                    start_checking(job)
 
     th = threading.Thread(target=worker, daemon=True)
     th.start()

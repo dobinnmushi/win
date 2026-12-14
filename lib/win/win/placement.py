@@ -53,18 +53,21 @@ def pin_window(wid, rect, ms=PIN_MS):
         pass
 
 
-def place_settled(wc, wid, rect, tries=8):
+def place_settled(wc, wid, rect, tries=8, cancel=None):
     """窓を rect に置き、起動直後にアプリ自身が動かして元に戻る場合に備えて、定着するまで繰り返す。
 
     位置が合っていて、大きさが要求以上なら（最小サイズで縮まらないだけなので）それで確定する。
     起動直後の窓（launch が返したもの）は、0.3 秒間見て確かめ、Shell の中でも見張らせる。すでにあった窓は、合っているのを 2 回見たら終わる。
     返り値は None（ぴったり）か、実際の枠 (x, y, w, h)。
+    cancel: threading.Event。立っていたら、次に置き直す前にやめる（後回しにした確かめを、次の命令のために止めるとき）。
     """
     rect, got = tuple(rect), None
     fresh = is_fresh(wid)
     if fresh:
         pin_window(wid, rect)
     for _ in range(tries):
+        if cancel is not None and cancel.is_set():
+            return got
         place(wc, wid, rect)
         seen_ok, moved, stable = False, False, 0
         for _ in range(6):                       # 0.05 秒ごとに見る（起動直後の窓は 0.3 秒間、すでにあった窓は合っているのを 2 回見るまで）
@@ -220,11 +223,13 @@ def expand_multi(wc, sels, n):
     return out
 
 
-def adopt_successor(wc, wid, known, timeout=8):
+def adopt_successor(wc, wid, known, timeout=8, cancel=None):
     """起動した窓 wid が消えた（スプラッシュ画面が閉じて、本体の窓が別に出る）とき、新しく現れた窓を探して返す。なければ None。
-    known: すでに知っている窓の ID（起動前からあった窓と、配置済みの窓）。"""
+    known: すでに知っている窓の ID（起動前からあった窓と、配置済みの窓）。cancel が立ったら、探すのをやめて None。"""
     deadline = time.time() + timeout
     while time.time() < deadline:
+        if cancel is not None and cancel.is_set():
+            return None
         new = [w for w in normal_windows(wc) if w["id"] not in known]
         if new:
             w = new[-1]
@@ -240,6 +245,58 @@ def window_alive(wc, wid):
         return True
     except WinError:
         return False
+
+
+# 命令を常駐で実行する側（win mode の補助プロセス win _cmdline）が入れる。None でなければ、layout は、窓を前面に出したあとの確かめ
+# （post_check）を待たずに、その仕事をこの関数に渡して先に返る（モードをすぐ抜けられる）。渡す仕事は job(cancel) の形で、
+# cancel（threading.Event）が立つと途中でやめる。補助プロセスは、窓を動かす次の命令が来たら cancel を立て、止まるのを待ってから実行する。
+# 端末から打った win layout では None のままで、これまでどおり確かめが終わってから返る。
+DEFER_POST_CHECK = None
+
+
+def post_check(wc, results, known, launched, cancel=None):
+    """前面に出したあとに、アプリ自身が大きさを戻すことがある（Firefox で 5px 足りなくなった例）。ずれた窓は、もう一度置き直す。
+    results: [(窓の ID, 枠, タイル番号)]。起動した窓が消えて後継も見つからなかったものは、タイル番号を負にする（書き換える）。
+    返り値: 窓の ID → 希望の大きさにならなかったときの実際の枠（合っていれば None）。
+    cancel が立ったら、途中でやめる（そこまでの分を返す）。"""
+    got_by = {}
+    for delay in ((0.4, 1.5) if launched else (0.3,)):        # 起動した窓は、セッションの復元などで遅れて動くことがあるので、もう 1 回確認する
+        if cancel is None:
+            time.sleep(delay)
+        elif cancel.wait(delay):
+            return got_by
+        known |= {wid for wid, _r, _i in results}
+        for k, (wid, r, i) in enumerate(results):
+            if cancel is not None and cancel.is_set():
+                return got_by
+            if i < 0:
+                continue
+            if not window_alive(wc, wid):                      # 起動した窓が消えた: スプラッシュ画面だったかもしれない。後継の窓を置く
+                succ = adopt_successor(wc, wid, known, cancel=cancel) if wid in _FRESH else None
+                if succ is None:
+                    got_by.pop(wid, None)
+                    results[k] = (wid, r, -i)                  # 置けなかった印（下で知らせる）
+                    continue
+                known.add(succ["id"])
+                results[k] = (succ["id"], r, i)
+                wid = succ["id"]
+                wc.simple("Activate", wid)
+            got_by[wid] = None if tuple(wc.rect(wid)) == tuple(r) else place_settled(wc, wid, r, tries=6, cancel=cancel)
+    return got_by
+
+
+def release_pins(wc, wids):
+    """起動直後の窓に掛けた Shell 側の見張り（Pin）を、いまの位置のまま外す。後回しにした確かめを次の命令のために止めたとき、
+    その命令（send・undo など、見張りを掛け直さないもの）で動かした窓を、見張りが元の枠へ戻さないように。
+    外す専用の口はないので、いまの枠で 1 ミリ秒だけ見張らせ直す（いまの枠なので動かさず、すぐ時間切れで外れる）。"""
+    for wid in wids:
+        if not is_fresh(wid):
+            continue
+        try:
+            x, y, w, h = wc.rect(wid)
+            helper_call("Pin", "uiiiiu", wid, x, y, w, h, 1)
+        except WinError:
+            pass
 
 
 def cmd_layout(args):
@@ -388,26 +445,17 @@ def cmd_layout(args):
                 print(tr("  注意: タイル {0}: {1}").format(i, note), file=sys.stderr)
     placed = [placed[i] for i in sorted(placed)]                      # タイルの順
     raise_group(wc, placed, me)
-    # 前面に出したあとに、アプリ自身が大きさを戻すことがある（Firefox で 5px 足りなくなった例）。ずれた窓は、もう一度置き直す
     launched = any(p is not None and p[0] == "run" for p in plan)
-    got_by = {}
-    for delay in ((0.4, 1.5) if launched else (0.3,)):        # 起動した窓は、セッションの復元などで遅れて動くことがあるので、もう 1 回確認する
-        time.sleep(delay)
-        known |= {wid for wid, _r, _i in results}
-        for k, (wid, r, i) in enumerate(results):
-            if i < 0:
-                continue
-            if not window_alive(wc, wid):                      # 起動した窓が消えた: スプラッシュ画面だったかもしれない。後継の窓を置く
-                succ = adopt_successor(wc, wid, known) if wid in _FRESH else None
-                if succ is None:
-                    got_by.pop(wid, None)
-                    results[k] = (wid, r, -i)                  # 置けなかった印（下で知らせる）
-                    continue
-                known.add(succ["id"])
-                results[k] = (succ["id"], r, i)
-                wid = succ["id"]
-                wc.simple("Activate", wid)
-            got_by[wid] = None if tuple(wc.rect(wid)) == tuple(r) else place_settled(wc, wid, r, tries=6)
+    if DEFER_POST_CHECK is not None:                                  # win mode から: 確かめは後回しにして、先に返る（知らせの行は、成功時はもともと出さない）
+        def job(cancel):
+            try:
+                post_check(wc, results, known, launched, cancel)
+            finally:
+                if cancel.is_set():
+                    release_pins(wc, [wid for wid, _r, i in results if i > 0])
+        DEFER_POST_CHECK(job)
+        return 0
+    got_by = post_check(wc, results, known, launched)
     for wid, r, i in results:
         if i < 0:
             print(tr("  注意: タイル {0} に起動した窓が見つからなくなりました").format(-i), file=sys.stderr)
