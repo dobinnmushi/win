@@ -14,7 +14,8 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import {buildKeymap, helpRows, KeyEngine} from './keys.js';
+import {buildKeymap, helpSections, KeyEngine} from './keys.js';
+import {HelpPanel} from './help.js';
 import {CommandLine, Helper} from './cmdline.js';
 import {Picker} from './picker.js';
 import {runBareKeyShortcut} from './barekeys.js';
@@ -275,6 +276,8 @@ export default class WinMode extends Extension {
             onPreview: wid => this._preview(wid),
         });
         this._picker = new Picker({parent: this._root, getArea: () => this._mon});
+        this._helpPanel = new HelpPanel({parent: this._root, getArea: () => this._mon,
+            onClose: () => { if (this._root) this._root.grab_key_focus(); }});
         ensureApps(this);                      // 起動できるアプリの一覧（初回だけ尋ねる）
         this._helper.warm();                   // 補助プロセス（候補を作る Python）を前もって起こす。`:` を押すころには準備ができている
         this._data = null;
@@ -342,6 +345,7 @@ export default class WinMode extends Extension {
         this._root = null;
         this._cmd = null;
         this._picker = null;
+        this._helpPanel = null;
         this._previewBox = null;
         this._pendingLabel = this._msgLabel = this._hint = null;       // root と一緒に壊れるので、参照も外す
         this._layer = null;
@@ -457,7 +461,8 @@ export default class WinMode extends Extension {
     }
 
     _onKeyInner(ev) {
-        if ((this._cmd && this._cmd.isOpen) || (this._picker && this._picker.isOpen)) return Clutter.EVENT_PROPAGATE;      // コマンドライン・選択部品の入力は、その入力欄が受け取る
+        if ((this._cmd && this._cmd.isOpen) || (this._picker && this._picker.isOpen) || (this._helpPanel && this._helpPanel.isOpen))
+            return Clutter.EVENT_PROPAGATE;      // コマンドライン・選択部品・キー一覧の入力は、その入力欄が受け取る
         if (runBareKeyShortcut(ev.get_key_symbol())) return Clutter.EVENT_STOP;      // 変換・無変換など（モード中は GNOME のショートカットが止まるので、ここで実行する）
         const name = keyName(ev);
         if (name === null) return Clutter.EVENT_STOP;
@@ -524,13 +529,10 @@ export default class WinMode extends Extension {
         if (this._token === token) this._leave();
     }
 
-    // `?`: キー割り当ての一覧。分類つきで、キー・説明・動作のどれでも絞り込める
+    // `?`: キー割り当ての一覧。役割ごとの分類（左の列・クリックか Tab）と節の見出しでたどれ、キー・説明・動作のどれでも絞り込める（help.js）
     _help() {
-        const items = helpRows(this._engine.map).map(r => ({key: r.keys, label: r.text, desc: r.group, search: r.action}));
-        this._picker.open({
-            title: 'キー', placeholder: 'キー・説明で絞り込み（例: 閉じる、gt、layout）', items,
-            rows: 14, hint: '↑↓ スクロール   文字で絞り込み   Esc 閉じる', onSelect: () => {},
-        });
+        if (this._picker.isOpen) this._picker.close();
+        this._helpPanel.open(helpSections(this._engine.map));
     }
 
     // ---- 命令の実行 ----
@@ -598,6 +600,7 @@ export default class WinMode extends Extension {
     // 試験用: コマンドラインと選択部品の状態
     cmdState() { return this._cmd && this._cmd.isOpen ? this._cmd.debug() : null; }
     pickState() { return this._picker && this._picker.isOpen ? this._picker.debug() : null; }
+    helpState() { return this._helpPanel && this._helpPanel.isOpen ? this._helpPanel.debug() : null; }
 
     // 同じ命令を n 回、順に実行してから、窓の並びを取り直して描き直す
     async _repeatRun(line, n) {

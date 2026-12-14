@@ -106,8 +106,9 @@ export default class extends Extension {
                 const so = Main.extensionManager.lookup('win-mode@local')?.stateObj;
                 const cs = so?.cmdState?.();
                 const ps = so?.pickState?.();
+                const hs = so?.helpState?.();
                 log(`after ${name}: focus ${where()}; modal ${Main.modalCount}; mode ${so?._root ? 'on' : 'off'}; overview ${Main.overview.visible ? 'on' : 'off'}; windows ${global.get_window_actors().length}; minimized ${global.get_window_actors().filter(a => a.meta_window.minimized).length}` +
-                    (cs ? `; cmd=${JSON.stringify(cs)}` : '') + (ps ? `; pick=${JSON.stringify(ps)}` : '') +
+                    (cs ? `; cmd=${JSON.stringify(cs)}` : '') + (ps ? `; pick=${JSON.stringify(ps)}` : '') + (hs ? `; help=${JSON.stringify(hs)}` : '') +
                     (name === 'Super' && le ? `; enter cached=${le.cached} ${le.ms.toFixed(1)}ms; last win slots ${Main.extensionManager.lookup('win-mode@local').stateObj.lastFetchMs?.toFixed(0)}ms` : ''));
             });
             t += 100;

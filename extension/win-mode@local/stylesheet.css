@@ -48,3 +48,19 @@
 
 .winmode-cmd-mark { color: rgba(255, 255, 255, 0.35); font-size: 15px; padding-right: 10px; }
 .winmode-cmd-mark.on { color: #78aeed; font-weight: bold; }
+
+/* キー一覧（?）: 左の分類の列・右の見出し・× */
+.winmode-help-body { spacing: 12px; }
+.winmode-help-tabs { spacing: 2px; padding-top: 4px; }
+.winmode-help-tab { border-radius: 8px; padding: 6px 10px; color: #ffffff; }
+.winmode-help-tab:hover { background-color: rgba(255, 255, 255, 0.08); }
+.winmode-help-tab.selected { background-color: rgba(120, 174, 237, 0.25); }
+.winmode-help-tab.empty { color: rgba(255, 255, 255, 0.35); }
+.winmode-help-tab-label { font-size: 14px; }
+.winmode-help-tab-count { font-size: 12px; color: rgba(255, 255, 255, 0.5); padding-left: 8px; }
+.winmode-help-cat { color: #78aeed; font-size: 15px; font-weight: bold; padding: 12px 10px 0 10px; }      /* 高さは help.js の CAT_HEIGHT */
+.winmode-help-sub { color: rgba(255, 255, 255, 0.55); font-size: 12px; font-weight: bold; padding: 11px 10px 0 10px; }    /* 高さは help.js の SUB_HEIGHT */
+.winmode-help-close { color: rgba(255, 255, 255, 0.7); font-size: 18px; border-radius: 999px; padding: 2px 10px; margin-left: 8px; }
+.winmode-help-close:hover { background-color: rgba(255, 255, 255, 0.12); color: #ffffff; }
+.winmode-help .winmode-cmd-list { padding-right: 12px; }      /* 右端の文字に、重ねて出るスクロールバーがかからないように */
+.winmode-help-empty { padding: 12px 10px; }
