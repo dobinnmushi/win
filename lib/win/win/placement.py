@@ -264,6 +264,8 @@ def cmd_layout(args):
         return (interactive if args.text else gui_interactive)(wc, args, expr, rects, area)
 
     plan = [None] * n
+    if not any(a.lower().startswith("@pick") for a in (args.windows or [])):     # 窓を動かす前の、読むだけの部分は、窓の一覧と詳細を
+        wc.memo_on()                                                             # 1 回ずつしか尋ねない（@pick は小窓から起動することがあるので除く）
     if args.windows:
         sels = [a for a in args.windows]
         rest = sels[-1] in ("...", "…")          # 末尾の ... は「残りは前面の窓から順に」
@@ -361,6 +363,7 @@ def cmd_layout(args):
             from .groups import get_group        # 逆向きの依存: 循環インポートを避けて、使うときに読み込む
             ent.add(wc, [m["id"] for m in get_group(wc, p[1])["members"]])
     ent.commit()
+    wc.memo_off()                                                     # ここから窓を動かす・新しい窓を待つので、毎回尋ねる
     known = {w["id"] for w in normal_windows(wc)}                     # 起動前からあった窓（起動した窓が消えたとき、後継の窓を見分ける）
     placed, results, settling, group_jobs = {}, [], [], []
     with ThreadPoolExecutor(max_workers=max(1, n)) as pool:           # 置いたあとの定着待ち（窓ごとに 0.3 秒以上）は並行して行う

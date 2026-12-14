@@ -200,6 +200,8 @@ def place_apply(wc, front, targets, index, chosen, minimize=False, screen=None):
 def cmd_place(args):
     """置き先（番号のタイル・前面の窓・空き）に、選んだ窓を重ねる。窓を省くと小窓で選び、左右矢印で置き先を動かせる。"""
     wc = WindowCalls()
+    if args.window and not args.window.startswith("!") and not args.window.lower().startswith("@pick"):
+        wc.memo_on()                          # 置き先と窓を決めるあいだ（読むだけ）は、窓の一覧と詳細を 1 回ずつしか尋ねない（起動・@pick の小窓は除く）
     front = focused(wc)
     n = args.n
     if n != "free":
@@ -223,6 +225,7 @@ def cmd_place(args):
         if n == "free":                       # 置く窓がもともと空きに重なっていたら、その分を除いて空きを取り直す
             targets, _ = place_targets(wc, front, True, exclude=(w["id"],), screen=screen)
             index = place_initial(targets, fidx, "free")
+        wc.memo_off()                         # ここから窓を動かす
         notice = place_apply(wc, front, targets, index, w, args.min, screen)
         if notice:
             print(notice, file=sys.stderr)
