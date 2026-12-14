@@ -20,7 +20,7 @@ import {Picker} from './picker.js';
 import {runBareKeyShortcut} from './barekeys.js';
 import * as Background from 'resource:///org/gnome/shell/ui/background.js';
 import {ensureApps, nativeFlow, quote, routeNative} from './flows.js';
-import {assignHints, monitorInDirection, pickInDirection} from './positions.js';
+import {assignHints, monitorInDirection, naturalLayout, pickInDirection} from './positions.js';
 
 const SHRINK = 0.95;       // 窓を縮める割合（左上を基準に縮める）
 const LAYER_SCALE = 0.92;  // 画面全体を縮める割合（基準のモニタの中心に向けて。窓や影が、隣のモニタへはみ出さないように）
@@ -1001,7 +1001,7 @@ export default class WinMode extends Extension {
     }
 
     // 各タイルの置き場所（cell）を決める。窓が互いに重なっていなければ、窓のある位置のまま。
-    // 部分的に重なった窓があるときは、上の窓しか見えなくなってしまうので、モニタ全体に並べ直して、全部が見えるようにする（重なり＝スタックの中身は、そのまま保つ）。
+    // 部分的に重なった窓があるときは、上の窓しか見えなくなってしまうので、元の位置関係を保ったまま押し離して、全部が見えるようにする（重なり＝スタックの中身は、そのまま保つ）。
     // 返り値は、並べ直したか。
     _layoutCells(tiles) {
         const spread = tiles.some((a, i) => tiles.some((b, j) => j > i && this._overlaps(a.real, b.real)));
@@ -1009,20 +1009,12 @@ export default class WinMode extends Extension {
             for (const t of tiles) t.cell = {x: t.real[0], y: t.real[1], w: t.real[2], h: t.real[3]};
             return false;
         }
-        const m = this._mon, n = tiles.length;
+        // 並べ直しは、窓を元の位置関係のまま押し離して、全体を縮める（positions.js の naturalLayout。§15）。
+        // 以前は格子に並べ直していたが、窓の位置が変わって見え、位置で操作するときに探しにくかった。
+        const m = this._mon;
         const R = {x: m.x + SPREAD_MARGIN.left, y: m.y + SPREAD_MARGIN.top, w: m.width - SPREAD_MARGIN.left - SPREAD_MARGIN.right, h: m.height - SPREAD_MARGIN.top - SPREAD_MARGIN.bottom};
-        const cols = Math.max(1, Math.min(n, Math.round(Math.sqrt(n * R.w / R.h))));
-        const rows = Math.ceil(n / cols);
-        // 元の位置の読み順（上の段から、左から右）で、行ごとに分けて並べる
-        const byY = [...tiles].sort((a, b) => (a.real[1] + a.real[3] / 2) - (b.real[1] + b.real[3] / 2));
-        const order = [];
-        for (let r = 0; r < rows; r++)
-            order.push(...byY.slice(r * cols, (r + 1) * cols).sort((a, b) => (a.real[0] + a.real[2] / 2) - (b.real[0] + b.real[2] / 2)));
-        const gap = 24, cw = (R.w - gap * (cols - 1)) / cols, ch = (R.h - gap * (rows - 1)) / rows;
-        order.forEach((t, k) => {
-            const c = k % cols, r = Math.floor(k / cols);
-            t.cell = {x: R.x + c * (cw + gap), y: R.y + r * (ch + gap), w: cw, h: ch};
-        });
+        const {cells} = naturalLayout(tiles.map(t => t.real), R);
+        tiles.forEach((t, k) => { t.cell = cells[k]; });
         return true;
     }
 
