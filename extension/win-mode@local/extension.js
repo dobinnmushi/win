@@ -9,7 +9,6 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
-import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
@@ -21,18 +20,14 @@ import {Picker} from './picker.js';
 import {runBareKeyShortcut} from './barekeys.js';
 import * as Background from 'resource:///org/gnome/shell/ui/background.js';
 import {ensureApps, nativeFlow, quote, routeNative} from './flows.js';
-import {assignHints, monitorInDirection, naturalLayout, pickInDirection} from './positions.js';
+import {assignHints, monitorInDirection, pickInDirection, stageLayout} from './positions.js';
 
 const SHRINK = 0.95;       // 窓を縮める割合（左上を基準に縮める）
 const LAYER_SCALE = 0.92;  // 画面全体を縮める割合（基準のモニタの中心に向けて。窓や影が、隣のモニタへはみ出さないように）
-const PEEK = 14;           // スタックの下の層を、右下へずらす量（px）
-const MAX_PEEK = 3;        // 覗かせる層の最大数（それ以上は枚数で示す）
 const CHECK_SECONDS = 2;   // 窓の並びが変わっていないか確かめる間隔（変わっていれば、前もって取り直す）
 const HINT = 'hjkl 移る  f 札で選ぶ  Tab 直前  3G 番号  dj 閉じる  m 最小化  M 最大化  t 配置  o 重ねる  / 検索  HL 送る  [ ] 層  Space モニタ  u 戻す  C-r やり直し  : コマンド  ? 一覧  Esc 戻る';
-const CELL_PAD = 8;        // 重なり（スタック）の枠の内側の余白（px）
-const CELL_GAP = 10;       // 重なりの中で、窓の複製どうしの間隔
-const LABEL_H = 26;        // 窓の複製の上に出す名前の札の高さ
-const SPREAD_MARGIN = {left: 40, right: 40, top: 70, bottom: 90};     // 並べ直して見せるとき、モニタの端に残す余白
+const ICON = 28;           // 重なり（スタック）の窓を示すアプリのアイコンの大きさ（px）
+const SHELF_H = 150;       // 段の外の窓（棚）を並べる、画面の下の帯の高さ（px）
 const DIRECTIONS = ['left', 'right', 'up', 'down'];
 // 窓の複製を 2 回クリックしたとみなす間隔（ミリ秒）。デスクトップの設定があればそれを使う
 const doubleClickMs = () => { try { return Clutter.Settings.get_default().double_click_time || 400; } catch (_e) { return 400; } };
@@ -529,6 +524,7 @@ export default class WinMode extends Extension {
         }
         const i = target === 'current' ? this._sel : this._resolve(motion, count);
         if (i < 0 || !this._tiles[i]) { this._notify('その先に窓がありません'); return; }
+        if (this._tiles[i].top === null) { this._notify('空のタイルです（窓がありません）'); return; }
         this._applyOperator(action, this._tiles[i].top);
     }
 
@@ -810,7 +806,7 @@ export default class WinMode extends Extension {
     // ---- スタック（重なった窓）の層の切り替え: Python を介さず、その場で ----
 
     // 選んでいるタイルの重なりで、いま手前の層から count 層ずらした層を手前に出す（層は ID の昇順で一巡）。
-    // 窓の複製は重なりの中に並べて出してあるので、描き直さず、枠を移して窓を前面に出すだけ（Python も呼ばない）。
+    // 重なりは手前の窓だけを描いているので、手前を替えて描き直す（Python は呼ばない）。
     _stackStep(dir, count) {
         const tile = this._tiles[this._sel];
         if (!tile || tile.layers.length < 2) { this._notify('選んでいる窓に、重なりはありません'); return; }
@@ -827,10 +823,9 @@ export default class WinMode extends Extension {
         const i = this._tiles.findIndex(t => t.layers.includes(id));
         w.activate(global.get_current_time());
         if (i < 0) { this._leave(); return; }
-        this._tiles[i].top = id;
         this._forcedTop.set(this._tiles[i].index, id);       // 重なり順が追いつくまで、これを手前とみなす
-        this._sel = i;
-        this._frameTo(i);
+        if (this._tiles[i].top === id) { this._sel = i; this._frameTo(i); return; }
+        this._draw({...this._data, focus: id});              // 重なりの手前が替わった: 描き直して、そのタイルを選ぶ
     }
 
     // ---- 背後の画面でのプレビュー（選択部品・コマンドラインから） ----
@@ -946,7 +941,7 @@ export default class WinMode extends Extension {
     _frameTo(i) {
         const t = this._tiles[i];
         if (!t || !this._frame) return;
-        const th = t.thumbs.get(t.top);
+        const th = t.thumbs.get(t.top) || t.box;          // 空のタイルは、その枠
         if (!th) return;
         // 枠は窓の内側に描く（外側に描くと、モニタの端の窓で、モニタの外を切り取る処理に切られてしまう）
         this._frame.set_position(th.x, th.y);
@@ -996,58 +991,26 @@ export default class WinMode extends Extension {
         }
     }
 
-    // 2 つの枠 a・b（[x, y, w, h]）が、小さいほうの 4% 以上重なっているか
-    _overlaps(a, b) {
-        const w = Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0]);
-        const h = Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1]);
-        return w > 0 && h > 0 && w * h > 0.04 * Math.min(a[2] * a[3], b[2] * b[3]);
+    // 窓の複製の置き場所 {x, y, w, h, s}: 枠 cell に、窓の外枠 fr を縦横同じ倍率で縮めて、左上に寄せて収める（少しだけ縮める）
+    _fit(cell, fr) {
+        const s = Math.min(cell.w * SHRINK / Math.max(1, fr.width), cell.h * SHRINK / Math.max(1, fr.height));
+        return {x: cell.x, y: cell.y, w: fr.width * s, h: fr.height * s, s};
     }
 
-    // 各タイルの置き場所（cell）を決める。窓が互いに重なっていなければ、窓のある位置のまま。
-    // 部分的に重なった窓があるときは、上の窓しか見えなくなってしまうので、元の位置関係を保ったまま押し離して、全部が見えるようにする（重なり＝スタックの中身は、そのまま保つ）。
-    // 返り値は、並べ直したか。
-    _layoutCells(tiles) {
-        const spread = tiles.some((a, i) => tiles.some((b, j) => j > i && this._overlaps(a.real, b.real)));
-        if (!spread) {
-            for (const t of tiles) t.cell = {x: t.real[0], y: t.real[1], w: t.real[2], h: t.real[3]};
-            return false;
+    // 重なり（スタック）の窓を、アプリのアイコンを並べた札で示す（手前の窓のアイコンを強調）。札は枠 box の左下の内側に置く
+    _stackIcons(tile, box) {
+        const row = new St.BoxLayout({style_class: 'winmode-stackicons'});
+        const tracker = Shell.WindowTracker.get_default();
+        for (const id of tile.layers) {
+            const mw = this._actors.get(id).meta_window;
+            const app = tracker.get_window_app(mw);
+            const icon = app ? app.create_icon_texture(ICON) : new St.Icon({icon_name: 'application-x-executable', icon_size: ICON});
+            const bin = new St.Bin({style_class: 'winmode-stackicon' + (id === tile.top ? ' active' : ''), child: icon});
+            row.add_child(bin);
         }
-        // 並べ直しは、窓を元の位置関係のまま押し離して、全体を縮める（positions.js の naturalLayout。§15）。
-        // 以前は格子に並べ直していたが、窓の位置が変わって見え、位置で操作するときに探しにくかった。
-        const m = this._mon;
-        const R = {x: m.x + SPREAD_MARGIN.left, y: m.y + SPREAD_MARGIN.top, w: m.width - SPREAD_MARGIN.left - SPREAD_MARGIN.right, h: m.height - SPREAD_MARGIN.top - SPREAD_MARGIN.bottom};
-        const {cells} = naturalLayout(tiles.map(t => t.real), R);
-        tiles.forEach((t, k) => { t.cell = cells[k]; });
-        return true;
-    }
-
-    // タイルの中の窓の複製の置き場所（thumbs: 窓 ID → {x, y, w, h, s}）と、名前の札を出すか。
-    //   窓が 1 枚で、並べ直していないなら、窓のある位置のまま少しだけ縮める。
-    //   重なりでは、枠の中に全部の窓を並べる（いちばん大きく見える並べ方を選ぶ）。
-    _layoutThumbs(tile, spread) {
-        const {cell} = tile, ids = tile.layers, n = ids.length;
-        const fr = new Map(ids.map(id => [id, this._actors.get(id).meta_window.get_frame_rect()]));
-        tile.thumbs = new Map();
-        tile.labels = n > 1 || spread;
-        if (!tile.labels) {
-            tile.thumbs.set(ids[0], {x: cell.x, y: cell.y, w: cell.w * SHRINK, h: cell.h * SHRINK, s: SHRINK});
-            return;
-        }
-        const top = spread ? 36 : 0;             // 並べ直したときは、番号の札を枠の中の上に出す
-        const inner = {x: cell.x + CELL_PAD, y: cell.y + CELL_PAD + top, w: cell.w - 2 * CELL_PAD, h: cell.h - 2 * CELL_PAD - top};
-        let best = null;
-        for (let c = 1; c <= n; c++) {
-            const rows = Math.ceil(n / c);
-            const sw = (inner.w - CELL_GAP * (c - 1)) / c, sh = (inner.h - CELL_GAP * (rows - 1)) / rows;
-            const s = Math.min(...ids.map(id => Math.min(sw / fr.get(id).width, (sh - LABEL_H) / fr.get(id).height, 1)));
-            if (!best || s > best.s) best = {c, rows, sw, sh, s};
-        }
-        ids.forEach((id, k) => {
-            const col = k % best.c, row = Math.floor(k / best.c), f = fr.get(id);
-            const s = Math.min(best.sw / f.width, (best.sh - LABEL_H) / f.height, 1);
-            const w = f.width * s, h = f.height * s;
-            tile.thumbs.set(id, {x: inner.x + col * (best.sw + CELL_GAP) + (best.sw - w) / 2, y: inner.y + row * (best.sh + CELL_GAP) + LABEL_H, w, h, s});
-        });
+        this._layer.add_child(row);
+        const [, h] = row.get_preferred_height(-1);
+        row.set_position(Math.round(box.x + 8), Math.round(box.y + box.h - h - 8));
     }
 
     _draw(data) {
@@ -1058,52 +1021,56 @@ export default class WinMode extends Extension {
         this._actors = this._actorById();
         // 手前の層は、いまの重なり順（global.get_window_actors() は奥から手前の順）から求める。取っておいたデータの top は古いことがある。
         const z = new Map([...global.get_window_actors()].map((a, k) => [a.meta_window.get_id(), k]));
-        this._tiles = [...data.tiles, ...(data.extras || [])].map(t => {
+        const prep = (t, shelf) => {
             const alive = t.layers.filter(id => this._actors.has(id));
             // 窓を前面に出した直後は、重なり順がまだ追いついていない。自分で手前にした層は、取り直すまで、それを手前とする。
             const forced = this._forcedTop.get(t.index);
             const top = alive.includes(forced) ? forced
                 : alive.reduce((best, id) => (best === null || z.get(id) > z.get(best) ? id : best), null);
-            return {...t, layers: alive, top, real: t.rect};
-        }).filter(t => t.top !== null);
+            // 窓がいなくなったタイルは空のタイル（段の形は保つ）。枠は、タイルそのもの
+            const real = top === null && t.tile ? t.tile : t.rect;
+            return {...t, layers: alive, top, real, shelf};
+        };
+        // 段の最上段のタイル（空のタイルも描く）と、段の外の窓（棚。窓がいなくなったものは描かない）
+        const tiles = data.tiles.map(t => prep(t, false));
+        const shelf = (data.extras || []).map(t => prep(t, true)).filter(t => t.top !== null);
+        this._tiles = [...tiles, ...shelf];
         this._previewBox = null;
-        const spread = this._layoutCells(this._tiles);
-        for (const t of this._tiles) { t.rect = [t.cell.x, t.cell.y, t.cell.w, t.cell.h]; this._layoutThumbs(t, spread); }
+        const lay = stageLayout(tiles.map(t => t.real), shelf.map(t => t.real), this._mon, {shelfH: SHELF_H});
+        tiles.forEach((t, k) => { t.cell = lay.tiles[k]; });
+        shelf.forEach((t, k) => { t.cell = lay.shelf[k]; });
         this._frame = new St.Widget({style_class: 'winmode-frame'});
         this._frame.hide();
+        if (shelf.length) {                                  // 棚の帯
+            const m = this._mon;
+            this._layer.add_child(new St.Widget({style_class: 'winmode-shelf', x: m.x, y: m.y + m.height - SHELF_H, width: m.width, height: SHELF_H}));
+        }
         for (const tile of this._tiles) {
-            const n = tile.layers.length, {cell} = tile;
-            if (tile.labels) {                                                     // 重なり・並べ直しでは、窓のまとまりを枠で示す
-                const box = new St.Widget({style_class: 'winmode-cell', x: cell.x, y: cell.y, width: cell.w, height: cell.h});
-                this._layer.add_child(box);
+            const {cell} = tile;
+            tile.rect = [cell.x, cell.y, cell.w, cell.h];
+            tile.thumbs = new Map();
+            if (tile.top === null) {                         // 空のタイル: 枠だけ（番号は付ける）
+                tile.box = {x: cell.x, y: cell.y, w: cell.w * SHRINK, h: cell.h * SHRINK};
+                this._layer.add_child(new St.Widget({style_class: 'winmode-cell winmode-cell-empty', x: tile.box.x, y: tile.box.y, width: tile.box.w, height: tile.box.h}));
+            } else {                                         // 窓のあるタイル: 手前の窓だけを、位置のまま少し縮めて描く（重なりはアイコンで示す）
+                const a = this._actors.get(tile.top), fr = a.meta_window.get_frame_rect();
+                const th = this._fit(cell, fr);
+                tile.thumbs.set(tile.top, th);
+                tile.box = th;
+                this._clone(a, fr, th);
+                if (tile.layers.length > 1) this._stackIcons(tile, th);
             }
-            for (const id of tile.layers) {
-                const a = this._actors.get(id), th = tile.thumbs.get(id);
-                this._clone(a, a.meta_window.get_frame_rect(), th);
-                if (!tile.labels) continue;
-                const mw = a.meta_window;
-                const name = (mw.get_wm_class() || '').split('.').pop();
-                const label = new St.Label({style_class: 'winmode-wlabel', text: `${name}  ${mw.get_title() || ''}`});
-                label.clutter_text.set_ellipsize(Pango.EllipsizeMode.END);
-                label.set_position(th.x, th.y - LABEL_H + 2);
-                label.set_width(Math.max(60, th.w));
-                this._layer.add_child(label);
-            }
-            // 番号（位置）と、重なっている枚数は、別の札にする
-            const num = new St.Label({style_class: 'winmode-badge', text: `${tile.index}`});
-            const inside = spread || cell.y < 44;
+            // 番号（位置）。棚と、画面の上の端にあるタイルは、枠の内側に出す
+            const num = new St.Label({style_class: 'winmode-badge' + (tile.shelf ? ' winmode-badge-shelf' : ''), text: `${tile.index}`});
+            const inside = tile.shelf || cell.y - this._mon.y < 44;
             num.set_position(inside ? cell.x + 8 : cell.x, inside ? cell.y + 6 : cell.y - 34);
             this._layer.add_child(num);
-            if (n > 1) {
-                const chip = new St.Label({style_class: 'winmode-badge winmode-badge-stack', text: `重なり ${n} 枚`});
-                chip.set_position(num.x + 46, num.y);
-                this._layer.add_child(chip);
-            }
         }
         this._layer.add_child(this._frame);
         if (this._emptyLabel) {
-            this._emptyLabel.visible = !this._tiles.length;
-            if (!this._tiles.length) {
+            const none = !this._tiles.some(t => t.top !== null);        // 窓が 1 枚もない（空のタイルの枠だけのことはある）
+            this._emptyLabel.visible = none;
+            if (none) {
                 this._emptyLabel.text = 'このモニタには、窓がありません\nt 配置（起動もできる）   o アプリを起動   Space 別のモニタへ';
                 const [, w] = this._emptyLabel.get_preferred_width(-1), [, h] = this._emptyLabel.get_preferred_height(-1);
                 this._emptyLabel.set_position(Math.round(this._mon.x + (this._mon.width - w) / 2), Math.round(this._mon.y + (this._mon.height - h) / 2));

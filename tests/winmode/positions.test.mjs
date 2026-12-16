@@ -1,6 +1,6 @@
 // positions.js（位置にもとづく計算）の単体試験。node tests/winmode/positions.test.mjs
 import assert from 'node:assert/strict';
-import {assignHints, monitorInDirection, naturalLayout, pickInDirection} from '../../extension/win-mode@local/positions.js';
+import {assignHints, monitorInDirection, pickInDirection, stageLayout} from '../../extension/win-mode@local/positions.js';
 
 let n = 0;
 const t = (name, f) => { f(); n++; console.log('ok', name); };
@@ -92,29 +92,25 @@ t('札: 26 枚までは 1 文字で重複なし、27 枚からは 2 文字', () 
 });
 
 const area = {x: 40, y: 70, w: 1840, h: 920};
-const noOverlap = (cells) => cells.every((a, i) => cells.every((b, j) => j <= i ||
-    !(Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 0.5 && Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 0.5)));
-t('並べ直し: 重なりがなくなり、領域に収まる', () => {
-    const rects = [[0, 0, 1200, 900], [600, 200, 1200, 800], [300, 500, 800, 500]];
-    const {cells, scale} = naturalLayout(rects, area);
-    assert.ok(noOverlap(cells), JSON.stringify(cells));
-    assert.ok(scale > 0 && scale <= 1);
-    for (const c of cells) assert.ok(c.x >= area.x - 0.5 && c.y >= area.y - 0.5 && c.x + c.w <= area.x + area.w + 0.5 && c.y + c.h <= area.y + area.h + 0.5);
+const mon = {x: 0, y: 0, width: 1920, height: 1080};
+t('段: 棚がなければ、最上段のタイルは位置のまま', () => {
+    const {k, tiles, shelf} = stageLayout([[0, 0, 960, 1080], [960, 0, 960, 1080]], [], mon);
+    assert.equal(k, 1);
+    assert.deepEqual(tiles, [{x: 0, y: 0, w: 960, h: 1080}, {x: 960, y: 0, w: 960, h: 1080}]);
+    assert.deepEqual(shelf, []);
 });
-t('並べ直し: 左右・上下の関係を保つ', () => {
-    const rects = [[0, 0, 1000, 800], [700, 100, 1000, 800]];        // 右の窓が左の窓に食い込む
-    const {cells} = naturalLayout(rects, area);
-    assert.ok(cells[0].x < cells[1].x);
-    const v = naturalLayout([[100, 0, 1600, 600], [200, 400, 1500, 600]], area).cells;
-    assert.ok(v[0].y < v[1].y);
+t('段: 棚があると、最上段は縦横同じ倍率で棚の上に収まり、位置関係を保つ', () => {
+    const {k, tiles, shelf} = stageLayout([[0, 0, 960, 1080], [960, 0, 960, 1080]], [[100, 100, 800, 600]], mon, {shelfH: 150});
+    assert.ok(Math.abs(k - 930 / 1080) < 1e-9);
+    assert.ok(Math.abs(tiles[0].w / tiles[0].h - 960 / 1080) < 1e-9);
+    assert.ok(Math.abs(tiles[0].x + tiles[0].w - tiles[1].x) < 1e-9);          // 隣り合ったまま
+    assert.ok(Math.max(...tiles.map(c => c.y + c.h)) <= shelf[0].y);            // 棚と重ならない
+    assert.ok(shelf[0].y + shelf[0].h <= 1080);
 });
-t('並べ直し: 大きさの比は変えない', () => {
-    const rects = [[0, 0, 1600, 900], [400, 300, 800, 450]];
-    const {cells} = naturalLayout(rects, area);
-    assert.ok(Math.abs(cells[0].w / cells[1].w - 2) < 1e-9);
-});
-t('並べ直し: 同じ位置の 2 枚でも離れる', () => {
-    const {cells} = naturalLayout([[0, 0, 800, 600], [0, 0, 800, 600]], area);
-    assert.ok(noOverlap(cells));
+t('段: 棚の窓が多くて入らなければ、全体を縮めて一列に収める', () => {
+    const many = Array.from({length: 12}, () => [0, 0, 1920, 1080]);
+    const {shelf} = stageLayout([[0, 0, 1920, 1080]], many, mon);
+    assert.ok(shelf[0].x >= 0 && shelf[11].x + shelf[11].w <= 1920 + 1e-6);
+    assert.ok(shelf.every((c, i) => i === 0 || c.x >= shelf[i - 1].x + shelf[i - 1].w));
 });
 console.log(`${n} 件 ok`);

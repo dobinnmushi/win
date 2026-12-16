@@ -142,6 +142,28 @@ ent = undo.begin(wc, "set")
 ent.placed_rects([((100, 100, 300, 300), 3), (L, 1), (R, 2)], (0, 0, 1000, 1000))
 check("set: 重ならない並び（lr）が段になり、重なった窓 3 は段の外", tiles()[:2], ([[1], [2]], [3]))
 
+# win mode の番号（tile_stacks）: 最上段のタイル（空のタイルも番号を持つ）、続きは段の外の窓の棚
+from win import appstate  # noqa: E402
+appstate.default_screen = lambda: SCREEN
+appstate.load_config = screen.load_config
+helper.json = ""
+wc = FakeWC({1: T[0], 2: T[1], 3: T[2]})
+ent = undo.begin(wc, "layout thirds")
+ent.placed([(r, w) for r, w in zip(T, [1, 2, 3])], (0, 0, 1000, 1000), "thirds")
+wc.wins[4] = list(L)
+ent = undo.begin(wc, "place")
+ent.placed([(L, 4)])
+wc.wins[5] = [100, 100, 300, 300]
+sts = appstate.tile_stacks(wc, SCREEN)
+check("最上段: 左半分（窓 4）、またいだ残り（空）、右の列（窓 3）", [(t["index"], [w["id"] for w in t["layers"]], t["top"], t["empty"]) for t in sts],
+      [(1, [4], 4, False), (2, [], None, True), (3, [3], 3, False)])
+check("空のタイルの枠は、タイルそのもの", sts[1]["rect"], (500, 0, 167, 1000))
+ex = appstate.extra_stacks(wc, sts, SCREEN)
+check("段の外の窓（記録のない窓 5）は棚。番号はタイルの続き", [(t["index"], t["top"], t.get("shelf")) for t in ex], [(4, 5, True)])
+check("段の木: 最上段の左に二段（左半分と thirds の 1・2 列目）", [len(sts.stages["stages"]), len(sts.stages["stages"][0]["cells"][0]["node"]["stages"])], [1, 2])
+from win import dbus as wdbus  # noqa: E402
+check("@slot:2 は空のタイル（窓なし）、@slot:4 は棚の窓 5", ([w["id"] for w in wdbus.at_windows(wc, "@slot:2")], [w["id"] for w in wdbus.at_windows(wc, "@slot:4")]), ([], [5]))
+
 # 拡張がない（古い）ときは何もしない
 def missing(*a):
     raise stagerec.WinError("no helper")

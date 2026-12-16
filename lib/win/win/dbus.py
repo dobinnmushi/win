@@ -189,7 +189,7 @@ AT_SELECTORS = [
     ("@up", tr("前面の窓の上にある窓")), ("@down", tr("前面の窓の下にある窓")),
     ("@largest", tr("見えている窓のうち、いちばん大きい窓")), ("@smallest", tr("見えている窓のうち、いちばん小さい窓")),
     ("@monitor:", tr("そのモニタでいちばん手前の窓（@monitor:primary・@monitor:eDP-1 など。@monitor:other は、前面の窓がいるのとは別のモニタ）")),
-    ("@slot:", tr("いまの並び（窓の位置から逆算）の N 番目のタイルの窓（@slot:1 など。番号は layout の窓の列と同じ順。@slot:0 は前面の窓）")),
+    ("@slot:", tr("win mode の N 番のタイル（段の最上段。続きは段の外の窓の棚）の、手前の窓（@slot:1 など。@slot:0 は前面の窓）")),
     ("@visible", tr("【複数】見えている窓すべて（前面に近い順）")),
     ("@others", tr("【複数】前面の窓以外の、見えている窓すべて")),
     ("@all", tr("【複数】このワークスペースの窓すべて（最小化も含む）")),
@@ -211,7 +211,6 @@ def at_windows(wc, sel):
     """@ で始まる指定に当たる窓のリスト（前面に近い順。1 枚の指定なら 0〜1 枚）。知らない指定は WinError。"""
     from .pickers import pick_window_map        # 逆向きの依存: 循環インポートを避けて、使うときに読み込む
     from .nav import visible_windows        # 逆向きの依存: 循環インポートを避けて、使うときに読み込む
-    from .appstate import current_tiles, tile_order        # 逆向きの依存: 循環インポートを避けて、使うときに読み込む
     key = sel.lower()
     if key == "@visible":
         return [w for w, _r in reversed(visible_windows(wc))]
@@ -236,12 +235,13 @@ def at_windows(wc, sel):
         if k == 0:                                        # 0 は前面の窓（番号だけで「いまの窓」を指せるように）
             w = at_window(wc, "@focused")
             return [] if w is None else [w]
-        cfg = load_config()
-        cur = current_tiles(wc, cfg)
-        if cur["tree"] is None:
+        from .appstate import extra_stacks, tile_stacks        # 番号は win mode と同じ（段の最上段のタイル、続きは段の外の窓の棚）
+        stacks = tile_stacks(wc)
+        stacks = list(stacks) + extra_stacks(wc, stacks)
+        st = stacks[k - 1] if 1 <= k <= len(stacks) else None
+        if st is None or st["top"] is None:
             return []
-        order = tile_order(cur, cfg)[1]
-        return [cur["by_id"][order[k - 1]]] if 1 <= k <= len(order) else []
+        return [next(w for w in st["layers"] if w["id"] == st["top"])]
     w = at_window(wc, sel)
     return [] if w is None else [w]
 

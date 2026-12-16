@@ -16,7 +16,7 @@ export class Extension {}
 export const BUTTON_PRIMARY = 1;
 export const Settings = { get_default: () => ({double_click_time: 400}) };
 export const EVENT_STOP = true, EVENT_PROPAGATE = false;
-const def = new Proxy({Label: Actor, Widget: Actor, BUTTON_PRIMARY: 1, Settings, EVENT_STOP, EVENT_PROPAGATE, get_monotonic_time: () => globalThis.__now ?? 0}, {get:(t,k)=> k in t ? t[k] : mk()});
+const def = new Proxy({Label: Actor, Widget: Actor, BoxLayout: Actor, Bin: Actor, Icon: Actor, BUTTON_PRIMARY: 1, Settings, EVENT_STOP, EVENT_PROPAGATE, get_monotonic_time: () => globalThis.__now ?? 0}, {get:(t,k)=> k in t ? t[k] : mk()});
 export default def;
 export const BackgroundManager = Actor; export const ensureActorVisibleInScrollView = () => {};
 `;

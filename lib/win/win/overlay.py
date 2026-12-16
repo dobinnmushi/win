@@ -259,6 +259,8 @@ def cmd_stack(args):
     stacks = tile_stacks(wc)
     st = find_stack(wc, n, stacks)
     layers = st["layers"]
+    if not layers:
+        raise WinError(tr("タイル {0} は空です（窓がありません）").format(st['index']))
     if len(layers) < 2:
         raise WinError(tr("タイル {0} に重なりはありません（窓は 1 枚）").format(st['index']))
     ids = [w["id"] for w in layers]

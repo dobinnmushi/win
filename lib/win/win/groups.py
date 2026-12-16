@@ -299,6 +299,8 @@ def define_group(wc, name, windows):
 def group_from_stack(wc, n=0, name=None):
     """n 番目のタイル（0 は前面の窓のいるタイル）の重なり（層）を、グループにする。名前を省くと「タイル n」。作ったグループの名前を返す。"""
     st = find_stack(wc, n)
+    if not st["layers"]:
+        raise WinError(tr("タイル {0} は空です（窓がありません）").format(st['index']))
     if len(st["layers"]) < 2:
         raise WinError(tr("タイル {0} に重なりはありません（窓は 1 枚）").format(st['index']))
     name = name or tr("タイル{0}").format(st['index'])

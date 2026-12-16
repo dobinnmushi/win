@@ -3,7 +3,7 @@
 //   - pickInDirection: hjkl の移動先（その向きにある窓のうち、縦横の範囲が重なる窓を優先。同点は最近使った窓）
 //   - monitorInDirection: その向きの隣のモニタ（hjkl で端を越えたとき）
 //   - assignHints: 札の文字（f）。窓の画面上の位置に、キーボード上の位置が近いキーを割り当てる
-//   - naturalLayout: 重なった窓を、元の位置関係を保ったまま押し離して並べる（KWin の Present Windows の「natural」の考え方）
+//   - stageLayout: 段の最上段のタイルと、段の外の窓（棚）の置き場所（最上段は位置のまま。棚は画面の下に小さく一列）
 
 const center = r => [r[0] + r[2] / 2, r[1] + r[3] / 2];
 
@@ -115,48 +115,25 @@ export function assignHints(points, rows = HINT_ROWS) {
     return out;
 }
 
-// 2 つの枠が、gap の隙間を含めて重なっているか
-function collide(a, b, gap) {
-    return overlap1(a[0], a[0] + a[2] + gap, b[0], b[0] + b[2] + gap) > 0 && overlap1(a[1], a[1] + a[3] + gap, b[1], b[1] + b[3] + gap) > 0;
-}
-
-// 重なった枠を、元の位置関係を保ったまま押し離し（大きさは変えない）、全体を area（{x, y, w, h}）に収まるよう縮めて、中央に置く。
-// 押し離しは、重なりの浅い向き（横か縦）に、半分ずつ動かす（中心の左右・上下の関係は変わらない）。
-// 返り値は、各枠の新しい置き場所 {x, y, w, h} の配列と、縮めた倍率 scale。
-export function naturalLayout(rects, area, {gap = 32, maxIter = 200} = {}) {
-    const r = rects.map(q => [...q]);
-    const n = r.length;
-    for (let it = 0; it < maxIter; it++) {
-        let moved = false;
-        for (let i = 0; i < n; i++) {
-            for (let j = i + 1; j < n; j++) {
-                const a = r[i], b = r[j];
-                if (!collide(a, b, gap)) continue;
-                const px = overlap1(a[0], a[0] + a[2] + gap, b[0], b[0] + b[2] + gap);
-                const py = overlap1(a[1], a[1] + a[3] + gap, b[1], b[1] + b[3] + gap);
-                const [ax, ay] = center(a), [bx, by] = center(b);
-                // 横に離すか縦に離すか: 食い込みの浅い向き（同じなら、中心のずれの大きい向き）
-                const horiz = px / Math.max(1, Math.min(a[2], b[2])) < py / Math.max(1, Math.min(a[3], b[3])) ||
-                    (px === py && Math.abs(bx - ax) >= Math.abs(by - ay));
-                if (horiz) {
-                    const s = bx > ax || (bx === ax && j > i) ? 1 : -1;
-                    a[0] -= s * px / 2; b[0] += s * px / 2;
-                } else {
-                    const s = by > ay || (by === ay && j > i) ? 1 : -1;
-                    a[1] -= s * py / 2; b[1] += s * py / 2;
-                }
-                moved = true;
-            }
-        }
-        if (!moved) break;
-    }
-    const minX = Math.min(...r.map(q => q[0])), minY = Math.min(...r.map(q => q[1]));
-    const maxX = Math.max(...r.map(q => q[0] + q[2])), maxY = Math.max(...r.map(q => q[1] + q[3]));
-    const bw = Math.max(1, maxX - minX), bh = Math.max(1, maxY - minY);
-    const scale = Math.min(1, area.w / bw, area.h / bh);
-    const ox = area.x + (area.w - bw * scale) / 2, oy = area.y + (area.h - bh * scale) / 2;
-    return {
-        scale,
-        cells: r.map(q => ({x: ox + (q[0] - minX) * scale, y: oy + (q[1] - minY) * scale, w: q[2] * scale, h: q[3] * scale})),
-    };
+// 段の最上段のタイル（tiles）と、段の外の窓（shelf）の置き場所（各 {x, y, w, h}）。mon は {x, y, width, height}。
+//   最上段のタイルは重ならない（段は領域の分け方）ので、並べ直さず位置のまま。
+//   棚があるときだけ、最上段を棚の上に収まるよう、縦横同じ倍率（k）で縮めて上の中央に寄せ、棚は画面の下に一列に並べる（高さをそろえ、入らなければ全体を縮める）。
+export function stageLayout(tiles, shelf, mon, {shelfH = 150, pad = 12, gap = 16} = {}) {
+    if (!shelf.length)
+        return {k: 1, tiles: tiles.map(r => ({x: r[0], y: r[1], w: r[2], h: r[3]})), shelf: []};
+    const k = Math.max(0.1, (mon.height - shelfH) / mon.height);
+    const ox = mon.x + mon.width * (1 - k) / 2;
+    const cells = tiles.map(r => ({x: ox + (r[0] - mon.x) * k, y: mon.y + (r[1] - mon.y) * k, w: r[2] * k, h: r[3] * k}));
+    const h0 = shelfH - 2 * pad;
+    const ws = shelf.map(r => r[2] * h0 / Math.max(1, r[3]));
+    const avail = mon.width - 2 * pad - gap * (shelf.length - 1);
+    const s = Math.min(1, avail / Math.max(1, ws.reduce((a, b) => a + b, 0)));
+    const total = ws.reduce((a, b) => a + b * s, 0) + gap * (shelf.length - 1);
+    let x = mon.x + (mon.width - total) / 2;
+    const out = ws.map(w0 => {
+        const c = {x, y: mon.y + mon.height - pad - h0 * s, w: w0 * s, h: h0 * s};
+        x += c.w + gap;
+        return c;
+    });
+    return {k, tiles: cells, shelf: out};
 }

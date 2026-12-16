@@ -116,8 +116,10 @@ class CmdLine:
             stacks = tile_stacks(wc, screen)
             extras = extra_stacks(wc, stacks, screen)
             focus = next((w["id"] for w in normal_windows(wc) if w.get("focus")), None)
-        pack = lambda sts: [{"index": st["index"], "rect": list(st["rect"]), "layers": [w["id"] for w in st["layers"]], "top": st["top"]} for st in sts]
-        return {"tiles": pack(stacks), "extras": pack(extras), "focus": focus, "base": {"name": screen.name, "rect": list(screen.rect)}}
+        pack = lambda sts: [{"index": st["index"], "rect": list(st["rect"]), "layers": [w["id"] for w in st["layers"]], "top": st["top"],
+                             **({"empty": True} if st.get("empty") else {}), **({"shelf": True} if st.get("shelf") else {})} for st in sts]
+        return {"tiles": pack(stacks), "extras": pack(extras), "focus": focus, "base": {"name": screen.name, "rect": list(screen.rect)},
+                "stages": getattr(stacks, "stages", None)}
 
     def slots_during_run(self):
         """命令（run）の実行中に頼まれた slots に、実行を待たずに答える。命令のほうとは別の D-Bus の窓口を使い、

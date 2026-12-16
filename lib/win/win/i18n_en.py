@@ -25,6 +25,8 @@ EN = {
         "There are several terminal windows and tabs cannot be matched to windows, so the terminal state is not saved",
     "タイル {0} がありません（いまの並びのタイルは {1} 枚）":
         "Tile {0} does not exist (the current arrangement has {1} tiles)",
+    "タイル {0} は空です（窓がありません）":
+        "Tile {0} is empty (it has no windows)",
     "タイル {0} に重なりはありません（窓は 1 枚）":
         "Tile {0} has no stacked windows (it has 1 window)",
     "別のモニタにある窓 {0} 枚は含めていません":
@@ -471,8 +473,8 @@ EN = {
         "the smallest of the visible windows",
     "そのモニタでいちばん手前の窓（@monitor:primary・@monitor:eDP-1 など。@monitor:other は、前面の窓がいるのとは別のモニタ）":
         "the frontmost window on that monitor (@monitor:primary, @monitor:eDP-1, etc. @monitor:other is a monitor other than the one the focused window is on)",
-    "いまの並び（窓の位置から逆算）の N 番目のタイルの窓（@slot:1 など。番号は layout の窓の列と同じ順。@slot:0 は前面の窓）":
-        "the window of the Nth tile of the current arrangement (worked out from the window positions) (@slot:1 etc.; numbered in the same order as the windows of layout; @slot:0 is the focused window)",
+    "win mode の N 番のタイル（段の最上段。続きは段の外の窓の棚）の、手前の窓（@slot:1 など。@slot:0 は前面の窓）":
+        "the front window of tile N in win mode (the top stage; the numbers go on into the shelf of windows outside any stage) (@slot:1 etc.; @slot:0 is the focused window)",
     "【複数】見えている窓すべて（前面に近い順）":
         "[multiple] all visible windows (nearest the front first)",
     "【複数】前面の窓以外の、見えている窓すべて":

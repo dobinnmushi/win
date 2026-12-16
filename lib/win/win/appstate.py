@@ -360,7 +360,82 @@ def current_tiles(wc, cfg, screen=None):
 STACK_TOL = 8      # 枠の 4 辺がこれ以内（px）しかずれていない窓は、同じ位置に重なっているとみなす（最小サイズなどのずれを吸収する）
 
 
+class StageTiles(list):
+    """tile_stacks の返り値（段の最上段のタイル）。shelf に、段の外の窓（extra_stacks と同じ形）を持つ。"""
+    shelf = ()
+    stages = None
+
+
+def stage_stacks(wc, screen=None):
+    """段の最上段の、見えているタイル（tile_stacks と同じ形。空のタイルは layers が空で top が None、"empty" が True）。
+    番号は今までと同じ付け方（名前つきの型と同じ形ならその型の順、ほかは並びの木の順）。shelf は段の外の窓で、番号はその続き。
+    stages は段の木（矩形は絶対座標。win mode が a・i・n・N でたどる）。"""
+    from . import stagerec, stages as S        # 逆向きの依存はないが、D-Bus の記録を読むのは使うときだけ
+    from .screen import all_screens
+    cfg = load_config()
+    screen = screen or default_screen()
+    screens = all_screens()
+    state, out, wins, ws = stagerec.current(wc, cfg, screens)
+    key = stagerec.mon_key(ws, screen)
+    ax, ay, aw, ah = screen.work_area(cfg)
+    absr = lambda r: (round(ax + r[0] * aw), round(ay + r[1] * ah), round((r[2] - r[0]) * aw), round((r[3] - r[1]) * ah))
+    nw = normal_windows(wc)
+    by_id = {w["id"]: w for w in nw}
+    z = {w["id"]: k for k, w in enumerate(nw)}
+    frame = lambda wid: (lambda d: (d["x"], d["y"], d["width"], d["height"]))(wc.details(wid))
+    view = S.view(state, key, out.get(key, []))
+    vis = [t for t in view["tiles"]]
+    order = list(range(len(vis)))
+    if len(vis) > 1:                                           # 番号の付け方は今までと同じ
+        items = [(k, *t["rect"], k) for k, t in enumerate(vis)]
+        dropped = []
+        tree = _build_tree(items, (0.0, 0.0, 1.0, 1.0), SET_TOL, dropped)
+        named = _match_named([it for it in items if it[0] not in dropped], cfg["layouts"], SET_TOL)
+        order = (named[1] if named else _tree_leaves(tree)) + dropped
+    res = StageTiles()
+    for n, k in enumerate(order, 1):
+        t = vis[k]
+        layers = [by_id[i] for i in sorted(t["wins"]) if i in by_id]
+        top = max(layers, key=lambda w: z[w["id"]])["id"] if layers else None
+        res.append({"index": n, "rect": frame(top) if top is not None else absr(t["rect"]), "layers": layers, "top": top,
+                    "empty": not layers, "tile": absr(t["rect"])})
+    near = lambda a, b: all(abs(p - q) <= STACK_TOL for p, q in zip(a, b))
+    shelf = []
+    for wid in view["shelf"]:
+        if wid not in by_id:
+            continue
+        r = frame(wid)
+        g = next((g for g in shelf if near(g["rect"], r)), None)
+        if g:
+            g["layers"].append(by_id[wid])
+        else:
+            shelf.append({"rect": r, "layers": [by_id[wid]]})
+    for k, g in enumerate(shelf, len(res) + 1):
+        g["layers"].sort(key=lambda w: w["id"])
+        g.update(index=k, top=max(g["layers"], key=lambda w: z[w["id"]])["id"], shelf=True)
+    res.shelf = shelf
+
+    def tree(node):
+        return {"rect": absr(node["rect"]), "stages": [{"key": st["key"], "expr": st["expr"], "wins": st["wins"],
+                                                        "cells": [{"node": tree(c["node"])} if "node" in c else {"tile": absr(c["tile"]), "wins": c["wins"]}
+                                                                  for c in st["cells"]]} for st in node["stages"]]}
+    res.stages = tree(view["tree"]) if view["tree"] else None
+    return res
+
+
 def tile_stacks(wc, screen=None):
+    """いまの並びの各タイル（段の最上段の、見えているタイル。stage_stacks）。段を求められないときは、今までの逆算（legacy_tile_stacks）。"""
+    try:
+        return stage_stacks(wc, screen)
+    except WinError:
+        raise
+    except Exception as e:                                     # 段の計算の不具合で、番号の付け方まで使えなくしない
+        if os.environ.get("WIN_DEBUG_STAGES"):
+            print(f"stages: {e}", file=sys.stderr)
+        return legacy_tile_stacks(wc, screen)
+
+
+def legacy_tile_stacks(wc, screen=None):
     """いまの並びの各タイルに重なっている窓（層）を求める。タイルの番号順に
     [{"index": 1 から, "rect": 枠, "layers": 層の窓（ID の昇順＝巡回の順）, "top": いちばん手前の窓の ID}]。
     同じ位置（枠の 4 辺が STACK_TOL 以内）にある、最小化されていない窓を、そのタイルの層にする。
@@ -393,6 +468,8 @@ def tile_stacks(wc, screen=None):
 def extra_stacks(wc, tiles, screen=None):
     """基準のモニタにある窓のうち、どのタイルにも入らない窓（ほかの窓と部分的に重なって並びの木から外れたもの・最大化した窓など）を、
     位置ごとの重なりにまとめる。tile_stacks と同じ形で、番号はタイルの続き（タイルの数 + 1 から。上から下・左から右の順）。"""
+    if isinstance(tiles, StageTiles):                         # 段の最上段のタイル: 段の外の窓（棚）がそのまま続き
+        return list(tiles.shelf)
     screen = screen or default_screen()
     mx, my, mw, mh = screen.rect
     used = {w["id"] for t in tiles for w in t["layers"]}
@@ -455,6 +532,8 @@ def cycle_stack(wc, n=0, d=1, screen=None):
     (重なり, 前面に出した窓) を返す。重なりがなければ WinError。"""
     st = find_stack(wc, n, screen=screen)
     layers = st["layers"]
+    if not layers:
+        raise WinError(tr("タイル {0} は空です（窓がありません）").format(st['index']))
     if len(layers) < 2:
         raise WinError(tr("タイル {0} に重なりはありません（窓は 1 枚）").format(st['index']))
     ids = [w["id"] for w in layers]
