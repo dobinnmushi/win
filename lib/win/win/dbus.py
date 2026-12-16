@@ -9,7 +9,7 @@ from gi.repository import Gio
 
 from .common import NVPROMPT_APP_ID, PROMPT_APP_ID, TILEPICK_APP_ID, TILE_APP_ID, WC_IFACE, WC_NAME, WC_PATH, WinError
 from .i18n import tr
-from .screen import display_state, load_config, logical_rect
+from .screen import display_state, logical_rect
 
 
 MINIMIZE_MARK = os.path.join(os.path.dirname(os.environ.get("WIN_UNDO") or os.path.join(

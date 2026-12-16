@@ -39,7 +39,8 @@ extension/              GNOME Shell 拡張 win-helper@local（デスクトップ
 |  | `simple` / `textui` / `nav` | list・focus・move・size・state・close／端末の対話の部品／上下左右のフォーカス移動 |
 | 状態・セット | `sets` | セット（保存した窓の並び）・プレビューの材料・モニタの一覧 |
 |  | `prompt` | コマンド入力の小窓（`win prompt`）と補完 |
-|  | `appstate` | いまの並びの逆算（タイルの順）・Firefox/端末の状態・`win save` |
+|  | `appstate` | いまの並びの逆算（タイルの順）・段の最上段と棚（`stage_stacks`）・Firefox/端末の状態・`win save` |
+|  | `stages` / `stagerec` | 段の木を求める純粋な計算／段の記録の読み書き（拡張 win-helper@local の D-Bus）と、置いた組の知らせ |
 |  | `groups` | 窓のグループ（名前つき・保存つき）の保存と操作 |
 | 対話型の小窓 | `tilepick` | 汎用の小窓の描画側（`_tilepick`、GTK）と、絞り込み・アプリ一覧・端末版の対話 |
 |  | `dialog` | `Dialog`（親側の部品）と、1 回で選ぶ関数（`choose` など） |
@@ -90,6 +91,13 @@ extension/              GNOME Shell 拡張 win-helper@local（デスクトップ
 - **巡回**: 層は ID の昇順で一巡する（Activate だけだと、上の 2 枚を行き来するだけになるため、順を固定する）。保存するものはない。
 - **下の層の扱い**: 覆うだけ（最小化しない）。タイルの逆算・窓の一覧は、すでに覆われた窓を無視するので、そのまま動く。
 - `win stack [next|prev|list] [N]`（N=0 は前面の窓のいるタイル。`win stack N next` の順でもよい。ショートカット項目が `win stack next` を呼ぶため、動作を先に書ける形にした — 最初は番号を先にしか書けず、キーを押しても何も起きなかった）。`list` は `choose` の小窓（地図に各タイルの層の数、手前の層が先頭）。ショートカットの標準のショートカット項目は `win-stack-next`（Super+Alt+T、変換＋T）・`win-stack-list`（Super+Alt+Y、変換＋Y）で、割り当て済み（実キーと keyd 経由の両方を実機で確認）。拡張からは `stack(n)`（層の一覧）・`cycle(n, d)`（d 層ずらして前面へ）。
+
+## 4.1.2 段（同じ範囲に重ねて置いた型）
+
+詳しくは `docs/win-mode-design.md` の 17 節。CLI の側で変わるのは次のとおり。
+- **記録**: layout・place・here・set・send・group が窓を置くと、置いた組（どの範囲に、どの式で、どの窓をどのタイルに）を `stagerec` が win-helper@local に知らせる。段そのものはファイルに保存せず、Shell の中の記録と今の配置から毎回求める（`stages.py`）。`win undo` は記録の写しも戻す。
+- **`@slot:N`・`win slots`**: 番号は段の最上段のタイル（空のタイルも数える）と、その続きとして段の外の窓（棚）に付く。以前の「窓の位置から逆算した並び」の番号とは、重なった型があるときに変わる。
+- **`--area x,y,w,h`**（layout・place・here）: その範囲（絶対座標）だけを型で分ける／その範囲を置き先にする。win mode の visual mode が使う。
 
 ## 4.1.1 窓のグループ（group）
 
