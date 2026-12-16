@@ -562,6 +562,7 @@ def run_arrangement(wc, entry):
     ent = begin(wc, "set")                                    # 動かす窓の、動かす前の状態（win undo で戻す）
     pool = list(reversed(normal_windows(wc)))                 # 前面が先
     used = set()
+    placed_rects = []                                         # 段の記録に知らせる (窓, 枠)
     events = []                                               # 保存順に、("note", 文) か ("job", クラス, 窓, 置く処理)
     with ThreadPoolExecutor(max_workers=max(1, len(entry.get("windows", [])))) as ex:      # 置いたあとの定着待ちは、窓ごとに並行して行う
         for e in entry.get("windows", []):                    # 保存順（下 → 上）。起動は 1 つずつ（新しい窓の見分けが混ざらないように）
@@ -584,11 +585,13 @@ def run_arrangement(wc, entry):
                 job = ex.submit(bring_here, wc, w, (0, 0, 0, 0), True, ws, False)
             else:
                 x, y, rw, rh = e["rect"]
-                job = ex.submit(bring_here, wc, w, (ax + round(x * aw), ay + round(y * ah), round(rw * aw), round(rh * ah)),
-                                False, ws, False)
+                dest = (ax + round(x * aw), ay + round(y * ah), round(rw * aw), round(rh * ah))
+                placed_rects.append((w, dest))
+                job = ex.submit(bring_here, wc, w, dest, False, ws, False)
             events.append(("job", cls, w, job))
         events = [ev if ev[0] == "note" else ("job", ev[1], ev[2], ev[3].result()) for ev in events]
     ent.commit()
+    ent.placed_rects([(r, w["id"]) for w, r in placed_rects], (ax, ay, aw, ah))      # 段の記録（重ならない並びにする）
     notes = []
     for ev in events:                                         # 重なり順は、保存順（下 → 上）に前面へ出して再現する
         if ev[0] == "note":

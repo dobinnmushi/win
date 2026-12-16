@@ -90,6 +90,23 @@ try:
     win.flash_focus({"flash": {"enabled": False, "color": "#fff", "width": 1, "duration": 1}})
     time.sleep(0.2)
     check("enabled = false のときは呼ばない", len(open(flash_log, encoding="utf-8").read().split("\n")), len(log))
+    # 段の記録（StagesGet・StagesSet・StagesSnapshot・StagesRestore）
+    from win import stagerec
+    check("段の記録: 最初は空", stagerec.get(), None)
+    sid0, st0 = stagerec.snapshot()
+    check("段の記録: 空のときの写し", (isinstance(sid0, int), st0), (True, None))
+    rec = {"version": 1, "next": 2, "mons": {"0:A": {"rect": [0, 0, 1, 1], "stages": [{"key": "s1", "expr": "lr", "cells": []}]}}}
+    check("段の記録: StagesSet", stagerec.put(rec), True)
+    check("段の記録: StagesGet は置いたものを返す", stagerec.get(), rec)
+    sid1, st1 = stagerec.snapshot()
+    check("段の記録: 写しは今の記録を返し、番号が進む", (sid1 > sid0, st1), (True, rec))
+    stagerec.restore(sid0)
+    check("段の記録: 写しに戻す（空に戻る）", stagerec.get(), None)
+    stagerec.restore(sid1)
+    check("段の記録: もう一方の写しに戻す", stagerec.get(), rec)
+    stagerec.put(rec)
+    stagerec.restore(987654)
+    check("段の記録: ない写しに戻そうとすると、記録を空にする（配置から読み直させる）", stagerec.get(), None)
     # コマンド（win desktop）の経路
     def cli(*args):
         r = subprocess.run([sys.executable, os.path.join(ROOT, "bin", "win"), "desktop", *args], capture_output=True, text=True)

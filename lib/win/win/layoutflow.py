@@ -190,6 +190,7 @@ def tile_loop(wc, args, d, rects, area, mon):
             break
         show(i, notice)
     ent.commit()
+    ent.placed([(r, [a[0]["id"]] if a else []) for r, a in zip(rects, assigned)], area, args.layout)     # 段の記録
     return assigned, auto_from, procs, me, n
 
 

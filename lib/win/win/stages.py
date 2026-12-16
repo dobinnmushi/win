@@ -272,35 +272,43 @@ def apply_placement(state, placement, tol=DEFAULT_TOL):
 
 # ---------------------------------------------------------------- 今の窓と合わせる
 
-def reconcile(state, windows, tol=DEFAULT_TOL):
+def reconcile(state, windows, tol=DEFAULT_TOL, keep=(), mons=None):
     """今の窓に合わせた記録と、段の外の窓を返す: (記録, {モニタ: [窓の ID, ...]})。
+    keep の窓は、位置を見ずに記録のタイルにいるものとする（置いた直後で、まだ動いている窓）。mons を渡すと、そのモニタの木だけを合わせる
+    （ほかのデスクトップの木は、窓が見えないので触らない）。
       閉じた窓     → そのタイルを空にし、段の形は保つ
       動いた窓     → （ドラッグなど、置いた組の知らせがない動き）段の外へ追い出す
       記録にない窓 → 見えているタイルと同じ位置ならそのスタックに入れ、ほかは段の外
       窓が 1 つも残らない段 → 消す（節の最後の 1 段は、形を残すために消さない）。段が 1 つだけの子の節は、親の段のマスに戻す"""
     state = copy.deepcopy(state)
+    keep = set(keep)
+    todo = {m: root for m, root in state["mons"].items() if mons is None or m in mons}
     placed = set()
-    for mon, root in state["mons"].items():
+    for mon, root in todo.items():
         for t in all_tiles(root):
-            keep = []
+            stay = []
             for w in t["wins"]:
                 info = windows.get(w)
-                if info is not None and str(info["mon"]) == mon and w not in placed and same(_r(info["rect"]), _r(t["tile"]), tol):
-                    keep.append(w)
+                if w in placed or info is None:
+                    continue
+                if w in keep or (str(info["mon"]) == mon and same(_r(info["rect"]), _r(t["tile"]), tol)):
+                    stay.append(w)
                     placed.add(w)
-            t["wins"] = keep
-    out = {mon: [] for mon in state["mons"]}
+            t["wins"] = stay
+    out = {mon: [] for mon in todo}
     for w, info in sorted(windows.items(), key=lambda kv: (_r(kv[1]["rect"])[1], _r(kv[1]["rect"])[0], str(kv[0]))):
         if w in placed:
             continue
         mon = str(info["mon"])
+        if mons is not None and mon not in mons:
+            continue
         root = state["mons"].get(mon)
         cell = next((c for c in visible_tiles(root) if same(_r(c["tile"]), _r(info["rect"]), tol)), None) if root else None
         if cell is not None:
             cell["wins"].append(w)
         else:
             out.setdefault(mon, []).append(w)
-    for root in state["mons"].values():
+    for root in todo.values():
         _prune(root)
     return state, out
 
@@ -352,6 +360,13 @@ def stage_of_window(state, wid):
         if r:
             return r
     return None
+
+
+def with_empty(state, mon):
+    """モニタ mon に、空のタイル 1 枚の段だけの木を足した記録（窓のないモニタ）。"""
+    state = copy.deepcopy(state)
+    state["mons"].setdefault(str(mon), _empty_root(state))
+    return state
 
 
 def from_inferred(mon, leaves, expr=None, state=None, tol=DEFAULT_TOL):

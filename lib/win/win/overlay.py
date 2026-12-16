@@ -192,6 +192,8 @@ def place_apply(wc, front, targets, index, chosen, minimize=False, screen=None):
     ent.add(wc, [chosen] + ([{"id": t["id"]}] if minimize and t["id"] is not None else []))
     ent.commit()
     notice = bring_here(wc, chosen, dest, dmax, dws)
+    if not dmax:                             # 段の記録（最大化した窓は段の外）
+        ent.placed([(dest, chosen["id"])])
     if minimize and t["id"] is not None and t["id"] != chosen["id"]:
         wc.simple("Minimize", t["id"])       # 元の窓は後ろに残るが、--min なら最小化する
     return notice

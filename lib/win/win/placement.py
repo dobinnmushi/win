@@ -443,6 +443,10 @@ def cmd_layout(args):
             results.extend((m["id"], r, i) for m in members)
             for note in notes:
                 print(tr("  注意: タイル {0}: {1}").format(i, note), file=sys.stderr)
+    by_tile = {}
+    for wid, _r, i in results:
+        by_tile.setdefault(i, []).append(wid)
+    ent.placed([(r, by_tile.get(i, [])) for i, r in enumerate(rects, 1)], area, args.layout)   # 段の記録（窓のないタイルは空のタイル）
     placed = [placed[i] for i in sorted(placed)]                      # タイルの順
     raise_group(wc, placed, me)
     launched = any(p is not None and p[0] == "run" for p in plan)

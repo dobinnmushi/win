@@ -178,6 +178,7 @@ def add_members(wc, name, windows):
         if w["id"] not in have:
             g["members"].append({"id": w["id"], "cls": w.get("wm_class") or ""})
         notes.append(bring(wc, w, rect, ws, activate=(w is windows[-1])))
+    ent.placed([(tuple(rect), [w["id"] for w in windows])])                     # 段の記録（グループの枠に置いた窓）
     g["active"], g["rect"] = windows[-1]["id"], rect
     _write(data)
     return [n for n in notes if n]
@@ -236,6 +237,7 @@ def show_group(wc, name):
     ent.commit()
     with ThreadPoolExecutor(max_workers=max(1, len(members))) as ex:          # 置いたあとの定着待ちは、窓ごとに並行して行う
         notes = list(ex.map(lambda w: bring(wc, w, rect, ws, activate=False), members))
+    ent.placed([(tuple(rect), [w["id"] for w in members])])                     # 段の記録
     act = g.get("active") if g.get("active") in wins else members[0]["id"]
     wc.simple("Activate", act)
     g["active"], g["rect"] = act, list(rect)
@@ -265,7 +267,8 @@ def place_group(wc, name, rect):
     ent = begin(wc, f"group place {name}")
     ent.add(wc, [m["id"] for m in get_group(wc, name)["members"]])
     ent.commit()
-    _, active, notes = place_group_members(wc, name, rect)
+    members, active, notes = place_group_members(wc, name, rect)
+    ent.placed([(tuple(rect), [m["id"] for m in members])])                     # 段の記録
     wc.simple("Activate", active["id"])
     return notes
 

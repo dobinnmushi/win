@@ -145,6 +145,16 @@ st, out = S.reconcile(st0, w)
 check("記録にない窓: 見えているタイルと同じ位置ならスタックに入る", S.view(st, "0")["tiles"][-1]["wins"], [2, 9])
 check("記録にない窓: タイルに合わなければ段の外", out, {"0": [8]})
 
+# keep: 置いた直後でまだ動いている窓は、位置を見ずに記録のタイルにいるものとする
+st, out = S.reconcile(st0, {**alive, 3: {"mon": "0", "rect": (.3, .3, .4, .4)}}, keep={3})
+check("keep の窓は動いていても段の外へ出さない", (out, S.view(st, "0")["tiles"][0]["wins"]), ({"0": []}, [3]))
+
+# mons: ほかのデスクトップの木は触らない
+st = place(S.empty_state(), [L, R], [1, 2], mon="1:A")
+st = place(st, [L, R], [3, 4], mon="2:A")
+st, out = S.reconcile(st, {3: {"mon": "2:A", "rect": L}, 4: {"mon": "2:A", "rect": R}}, mons={"2:A"})
+check("mons の外の木（窓が見えないデスクトップ）は、そのまま", [t["wins"] for t in S.view(st, "1:A")["tiles"]], [[1], [2]])
+
 # win のコマンドで動いた窓: 元のタイルを空にして、新しい配置として扱う
 st = place(st0, [R], [1], area=R)
 st, out = S.reconcile(st, {**alive, 1: {"mon": "0", "rect": R}})

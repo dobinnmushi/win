@@ -36,8 +36,25 @@ const IFACE = `<node>
       <arg type="i" direction="in" name="duration"/>
       <arg type="b" direction="out"/>
     </method>
+    <method name="StagesGet">
+      <arg type="s" direction="out" name="json"/>
+    </method>
+    <method name="StagesSet">
+      <arg type="s" direction="in" name="json"/>
+      <arg type="b" direction="out"/>
+    </method>
+    <method name="StagesSnapshot">
+      <arg type="u" direction="out" name="id"/>
+      <arg type="s" direction="out" name="json"/>
+    </method>
+    <method name="StagesRestore">
+      <arg type="u" direction="in" name="id"/>
+      <arg type="b" direction="out"/>
+    </method>
   </interface>
 </node>`;
+
+const STAGE_SNAPSHOTS = 64;
 
 export default class WinHelper extends Extension {
     enable() {
@@ -63,6 +80,38 @@ export default class WinHelper extends Extension {
         }
         this._impl?.unexport();
         this._impl = null;
+    }
+
+    // 段（win mode の段）の記録。win（lib/win/win/stages.py）が求めた JSON を、そのまま覚えておくだけで、中身は読まない。
+    // ファイルには書かない（Shell を再起動すると消え、win は今の配置から読み直す）。layout などは win mode の補助プロセスからも、
+    // ターミナルやキーの win（別のプロセス）からも走るので、どちらからも届く Shell の中に置く。
+    StagesGet() {
+        return this._stages ?? '';
+    }
+
+    StagesSet(json) {
+        this._stages = json;
+        return true;
+    }
+
+    // undo のための写し。今の記録の写しを取って、その番号と、今の記録を返す（win は窓を動かす前にこれを呼ぶ）。
+    // 写しは新しいほうから STAGE_SNAPSHOTS 個だけ残す（undo・redo の記録はそれぞれ 10 件）。
+    StagesSnapshot() {
+        this._snaps ??= new Map();
+        this._snapNext = (this._snapNext ?? 0) + 1;
+        const json = this._stages ?? '';
+        this._snaps.set(this._snapNext, json);
+        while (this._snaps.size > STAGE_SNAPSHOTS)
+            this._snaps.delete(this._snaps.keys().next().value);
+        return [this._snapNext, json];
+    }
+
+    // 写し id に戻す。写しがなければ（古くて捨てた・Shell を再起動した）false。
+    StagesRestore(id) {
+        if (!this._snaps?.has(id))
+            return false;
+        this._stages = this._snaps.get(id);
+        return true;
     }
 
     // いまのデスクトップの番号（0 から）と、デスクトップの数（動的ワークスペースでは、末尾の空のものを含む）。

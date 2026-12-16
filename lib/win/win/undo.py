@@ -29,6 +29,15 @@ class Entry:
         self._order = [w["id"] for w in wins]
         self._focus = next((w["id"] for w in wins if w.get("focus")), None)
         self._ws = {w["id"]: w.get("workspace", 0) for w in wins}
+        from .stagerec import Pending        # 段の記録の写し（win undo で、配置と一緒に段の記録も戻す）
+        self.stages = Pending(wc)
+
+    def placed(self, tiles, area=None, expr=None):
+        """置いた組を段の記録に知らせる（stagerec.Pending.placed）。"""
+        self.stages.placed(tiles, area, expr)
+
+    def placed_rects(self, items, area=None, expr=None):
+        self.stages.placed_rects(items, area, expr)
 
     def add(self, wc, windows):
         for w in windows:
@@ -48,8 +57,11 @@ class Entry:
         _write(None, REDO_FILE)                                        # 新しい操作をしたら、やり直しの記録は捨てる（vim と同じ）
 
     def record(self):
-        return {"t": int(time.time()), "what": self.what, "windows": list(self.wins.values()),
-                "z": [i for i in self._order if i in self.wins], "focus": self._focus}
+        rec = {"t": int(time.time()), "what": self.what, "windows": list(self.wins.values()),
+               "z": [i for i in self._order if i in self.wins], "focus": self._focus}
+        if self.stages.sid is not None:
+            rec["stages"] = self.stages.sid                            # 段の記録の写しの番号（写しそのものは Shell の中）
+        return rec
 
 
 def begin(wc, what):
@@ -134,6 +146,9 @@ def _swap(wc, src, dst, empty_msg):
             wc.simple("Activate", wid)
     if ent.get("focus") in alive:
         wc.simple("Activate", ent["focus"])
+    if "stages" in ent:                                                # 段の記録も、動かす前の写しに戻す（写しが消えていたら配置から読み直す）
+        from .stagerec import restore
+        restore(ent["stages"])
     return ent["what"], len(todo), len(ent["windows"]) - len(todo)
 
 

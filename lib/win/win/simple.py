@@ -240,6 +240,8 @@ def cmd_send(args):
         place_settled(wc, w["id"], rect)
         if maximized:
             wc.simple("Maximize", w["id"])
+        else:
+            ent.placed([(rect, w["id"])])                                  # 段の記録（送った先のモニタに置いた窓）
         wc.simple("Activate", w["id"])
         print(f"{describe(w)} → {screens[dst].name}")
     if moved:
