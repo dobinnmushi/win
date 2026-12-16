@@ -21,6 +21,7 @@ import {runBareKeyShortcut} from './barekeys.js';
 import * as Background from 'resource:///org/gnome/shell/ui/background.js';
 import {ensureApps, nativeFlow, quote, routeNative} from './flows.js';
 import {assignHints, monitorInDirection, pickInDirection, stageLayout} from './positions.js';
+import {childNodes, pathTo, raiseList, stageTiles, stageTitle, step} from './stages.js';
 
 const SHRINK = 0.95;       // 窓を縮める割合（左上を基準に縮める）
 const LAYER_SCALE = 0.92;  // 画面全体を縮める割合（基準のモニタの中心に向けて。窓や影が、隣のモニタへはみ出さないように）
@@ -333,6 +334,7 @@ export default class WinMode extends Extension {
     _leave() {
         this._token = null;
         this._hints = null;                // 札の部品は root と一緒に壊れる
+        this._stagePick = null;            // 段を選ぶ部品も root と一緒に壊れる
         this._enterFrom = null;
         this._lastClick = null;
         if (this._monOverride !== null && this._monOverride !== undefined) { this._monOverride = null; this._helper?.request({op: 'monitor'}).catch(() => {}); }
@@ -488,6 +490,10 @@ export default class WinMode extends Extension {
     }
 
     _runAction({action, count, reg}) {
+        // 段を選んでいるあいだ: Enter で決め、Esc でやめる。段の動作のほかを打ったら、選ぶのをやめてから、その動作をする
+        if (this._stagePick && action.verb === 'exit') { this._stageDecide(); return; }
+        if (this._stagePick && action.verb === 'cancel') { this._endStagePick(); return; }
+        if (this._stagePick && action.verb !== 'stage') this._endStagePick();
         switch (action.verb) {
         case 'focus':
         case 'go': {
@@ -509,6 +515,7 @@ export default class WinMode extends Extension {
         case 'win!': this._execLine(action.args.join(' ')).then(res => { if (this._root && res && res.kind !== 'error') this._leave(); }); break;   // 実行して成功したら、すぐモードを抜ける
         case 'loop': this._repeatRun(action.args.join(' '), count ?? 1); break;
         case 'stack': this._stackStep(action.args[0] === 'prev' ? -1 : 1, count ?? 1); break;
+        case 'stage': this._stageKey(action.args[0], count ?? 1); break;
         case 'desktop': this._desktop(action.args[0], count); break;
         case 'help': this._help(); break;
         case 'mark': if (action.args[0] === 'set') this._markSet(reg); else this._markJump(reg); break;
@@ -803,6 +810,127 @@ export default class WinMode extends Extension {
         }
     }
 
+    // ---- 段（a 範囲を親へ・i 子の範囲を選ぶ・n N 段を選ぶ・Enter 決める・Esc やめる） ----
+    // 範囲は段の木の節（stages.js）。範囲が決まると、その節の段を縦に並べ、選んだ段に Enter で切り替える（窓を前面に出すだけで、動かさない）。
+
+    _stageKey(arg, count) {
+        const tree = this._data && this._data.stages;
+        if (!tree) { this._notify('段の記録がありません'); return; }
+        let p = this._stagePick;
+        if (arg === 'up') {
+            if (!p) {                                       // 始まりは、今選んでいるタイル。1 回目の a は、それを含む最小の節
+                const t = this._tiles && this._tiles[this._sel];
+                if (!t || t.shelf) { this._notify('段のタイルが選ばれていません'); return; }
+                const path = pathTo(tree, t.tile || t.real);
+                if (!path.length) { this._notify('選んでいるタイルが、段の中にありません'); return; }
+                p = this._stagePick = {path, mode: 'stages', idx: 0};
+                count -= 1;
+            }
+            for (; count > 0 && p.path.length > 1; count--) p.path.pop();
+            p.mode = 'stages';
+            p.idx = 0;
+        } else if (arg === 'child') {
+            if (!p) { this._notify('a で範囲を選んでから、i で子の範囲を選びます'); return; }
+            const cands = childNodes(p.path[p.path.length - 1]);
+            if (!cands.length) { this._notify('この範囲の中に、子の範囲はありません'); return; }
+            p.mode = 'children';
+            p.cands = cands;
+            p.idx = 0;
+        } else if (arg === 'next' || arg === 'prev') {
+            if (!p) { this._notify('a で範囲を選んでから、n・N で段を選びます'); return; }
+            const n = p.mode === 'children' ? p.cands.length : p.path[p.path.length - 1].stages.length;
+            p.idx = step(p.idx, (arg === 'next' ? 1 : -1) * count, n);
+        } else {
+            this._notify(`知らない段の動作です: ${arg}`);
+            return;
+        }
+        this._showStagePick();
+    }
+
+    // 選んでいる範囲を青い枠で示し、段（子の範囲を選んでいるときは子の範囲）の一覧を出す
+    _showStagePick() {
+        const p = this._stagePick;
+        if (!p) return;
+        this._clearStagePick();
+        const node = p.path[p.path.length - 1];
+        const z = new Map([...global.get_window_actors()].map((a, k) => [a.meta_window.get_id(), k]));
+        const range = p.mode === 'children' ? p.cands[p.idx].rect : node.rect;
+        const d = this._toDrawn ? this._toDrawn(range) : range;
+        p.rangeActor = new St.Widget({style_class: 'winmode-range', x: d[0], y: d[1], width: d[2], height: d[3]});
+        this._layer.add_child(p.rangeActor);
+        const box = p.listActor = new St.BoxLayout({style_class: 'winmode-stagelist', vertical: true});
+        const rows = p.mode === 'children'
+            ? p.cands.map(c => ({stage: c.stages[0], note: `（${c.stages.length} 段）`}))
+            : node.stages.map((st, k) => ({stage: st, note: k === 0 ? '  いま' : ''}));
+        rows.forEach(({stage, note}, k) => {
+            const row = new St.BoxLayout({style_class: 'winmode-stagerow' + (k === p.idx ? ' active' : '')});
+            row.add_child(new St.Label({style_class: 'winmode-stagerow-mark', text: k === p.idx ? '▶' : ' '}));
+            for (const t of stage ? stageTiles(stage) : []) row.add_child(this._tileIcon(t, z));
+            row.add_child(new St.Label({style_class: 'winmode-stagerow-title', text: `${stage ? stageTitle(stage) : ''}${note}`}));
+            box.add_child(row);
+        });
+        box.add_child(new St.Label({style_class: 'winmode-stagelist-hint',
+            text: p.mode === 'children' ? 'n N 子の範囲を選ぶ   Enter その範囲へ   a 親へ   Esc やめる' : 'n N 段を選ぶ   Enter 切り替える   a 親へ   i 子の範囲   Esc やめる'}));
+        this._layer.add_child(box);
+        const [, w] = box.get_preferred_width(-1), [, h] = box.get_preferred_height(-1);
+        const m = this._mon;
+        box.set_position(Math.round(m.x + (m.width - w) / 2), Math.round(m.y + (m.height - h) / 2));
+    }
+
+    // 段の一覧の 1 タイル: 手前の窓のアプリのアイコン（空のタイルは空の四角）
+    _tileIcon(t, z) {
+        const ids = t.wins.filter(id => this._actors.has(id));
+        if (!ids.length) return new St.Widget({style_class: 'winmode-stagerow-empty', width: ICON, height: ICON});
+        const id = ids.reduce((a, b) => ((z.get(b) ?? -1) > (z.get(a) ?? -1) ? b : a));
+        const app = Shell.WindowTracker.get_default().get_window_app(this._actors.get(id).meta_window);
+        return app ? app.create_icon_texture(ICON) : new St.Icon({icon_name: 'application-x-executable', icon_size: ICON});
+    }
+
+    _clearStagePick() {
+        const p = this._stagePick;
+        if (!p) return;
+        if (p.rangeActor) p.rangeActor.destroy();
+        if (p.listActor) p.listActor.destroy();
+        p.rangeActor = p.listActor = null;
+    }
+
+    _endStagePick() {
+        this._clearStagePick();
+        this._stagePick = null;
+    }
+
+    // Enter: 子の範囲を選んでいればその範囲へ降り、段を選んでいればその段に切り替える
+    _stageDecide() {
+        const p = this._stagePick;
+        if (p.mode === 'children') {
+            p.path.push(p.cands[p.idx]);
+            p.mode = 'stages';
+            p.idx = 0;
+            this._showStagePick();
+            return;
+        }
+        const stage = p.path[p.path.length - 1].stages[p.idx];
+        this._endStagePick();
+        if (p.idx !== 0 && stage) this._switchStage(stage);
+    }
+
+    // 段の切り替え: その段の各タイルの手前の窓（子の範囲はその最上段）を前面に出す。窓の位置は変えない。
+    // 前に出した窓のうち、今選んでいる位置にある窓を前面の窓にする。記録（段の並び順）は補助プロセスに知らせ、描き直す。
+    async _switchStage(stage) {
+        const token = this._token;
+        const z = new Map([...global.get_window_actors()].map((a, k) => [a.meta_window.get_id(), k]));
+        const actors = this._actorById();
+        const wins = raiseList(stage, z).map(id => actors.get(id)).filter(Boolean).map(a => a.meta_window);
+        if (!wins.length) { this._notify('その段には、窓がありません'); return; }
+        for (const w of wins) w.raise();
+        const sel = this._tiles && this._tiles[this._sel];
+        const cx = sel ? sel.real[0] + sel.real[2] / 2 : 0, cy = sel ? sel.real[1] + sel.real[3] / 2 : 0;
+        const at = wins.find(w => { const r = w.get_frame_rect(); return cx >= r.x && cx < r.x + r.width && cy >= r.y && cy < r.y + r.height; });
+        (at || wins[wins.length - 1]).activate(global.get_current_time());
+        try { await this._helper.request({op: 'stage', key: stage.key}); } catch (e) { this._notify(e.message.split('\n')[0]); }
+        if (this._token === token && this._root) await this._refreshNow();
+    }
+
     // ---- スタック（重なった窓）の層の切り替え: Python を介さず、その場で ----
 
     // 選んでいるタイルの重なりで、いま手前の層から count 層ずらした層を手前に出す（層は ID の昇順で一巡）。
@@ -1015,6 +1143,7 @@ export default class WinMode extends Extension {
 
     _draw(data) {
         if (this._hints) this._hints = null;              // 札は描き直しで消える（窓が動いたら、札を打ち直す）
+        this._stagePick = null;                          // 段を選ぶ部品も消える（木が変わっているかもしれないので、選び直す）
         if (this._pendingLabel && !this._engine?.active) this._pendingLabel.visible = false;
         this._layer.destroy_all_children();
         this._data = data;
@@ -1037,6 +1166,7 @@ export default class WinMode extends Extension {
         this._tiles = [...tiles, ...shelf];
         this._previewBox = null;
         const lay = stageLayout(tiles.map(t => t.real), shelf.map(t => t.real), this._mon, {shelfH: SHELF_H});
+        this._toDrawn = lay.map;                         // 本当の位置 → 描いた位置（段の範囲を示すのに使う）
         tiles.forEach((t, k) => { t.cell = lay.tiles[k]; });
         shelf.forEach((t, k) => { t.cell = lay.shelf[k]; });
         this._frame = new St.Widget({style_class: 'winmode-frame'});

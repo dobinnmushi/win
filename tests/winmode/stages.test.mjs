@@ -1,0 +1,52 @@
+// extension/win-mode@local/stages.js（段の木をたどる計算）の試験。使い方: node tests/winmode/stages.test.mjs
+import assert from 'node:assert/strict';
+import {childNodes, inside, pathTo, raiseList, stageTiles, stageTitle, step} from '../../extension/win-mode@local/stages.js';
+
+let n = 0;
+const t = (name, f) => { f(); n++; console.log(`ok ${name}`); };
+
+// thirds の左に半分を置いた木（左 2 列の範囲に二段: 左半分 と thirds の 1・2 列目）。その下に lr の段（窓 7・8）
+const left = {rect: [0, 0, 1280, 1080], stages: [
+    {key: 's3', expr: null, wins: [4], cells: [{tile: [0, 0, 960, 1080], wins: [4]}, {tile: [960, 0, 320, 1080], wins: []}]},
+    {key: 's2', expr: null, wins: [1, 2], cells: [{tile: [0, 0, 640, 1080], wins: [1]}, {tile: [640, 0, 640, 1080], wins: [2, 5]}]},
+]};
+const tree = {rect: [0, 0, 1920, 1080], stages: [
+    {key: 's1', expr: 'thirds', wins: [3], cells: [{node: left}, {tile: [1280, 0, 640, 1080], wins: [3]}]},
+    {key: 's0', expr: 'lr', wins: [7, 8], cells: [{tile: [0, 0, 960, 1080], wins: [7]}, {tile: [960, 0, 960, 1080], wins: [8]}]},
+]};
+
+t('inside: 許容差つきで中にある', () => {
+    assert.ok(inside([2, 0, 958, 1080], [0, 0, 960, 1080]));
+    assert.ok(!inside([0, 0, 970, 1080], [0, 0, 960, 1080]));
+});
+t('childNodes: 最上段の子の節だけ', () => {
+    assert.deepEqual(childNodes(tree), [left]);
+    assert.deepEqual(childNodes(left), []);
+});
+t('pathTo: タイルを含む最小の節までの道', () => {
+    assert.deepEqual(pathTo(tree, [0, 0, 960, 1080]), [tree, left]);
+    assert.deepEqual(pathTo(tree, [1280, 0, 640, 1080]), [tree]);
+    assert.deepEqual(pathTo(tree, [3000, 0, 10, 10]), []);
+    assert.deepEqual(pathTo(null, [0, 0, 1, 1]), []);
+});
+t('stageTiles: 子の節は最上段をたどる', () => {
+    assert.deepEqual(stageTiles(tree.stages[0]).map(x => x.wins), [[4], [], [3]]);
+    assert.deepEqual(stageTiles(tree.stages[1]).map(x => x.wins), [[7], [8]]);
+});
+t('raiseList: 各タイルの手前の窓（重なりは今の重なり順で手前のもの）。空のタイルは飛ばす', () => {
+    const z = new Map([[1, 0], [2, 1], [5, 3], [4, 9]]);
+    assert.deepEqual(raiseList(left.stages[1], z), [1, 5]);
+    assert.deepEqual(raiseList(left.stages[0], z), [4]);
+    assert.deepEqual(raiseList(tree.stages[1], new Map()), [7, 8]);
+});
+t('stageTitle: 型の名前、なければタイルの数', () => {
+    assert.equal(stageTitle(tree.stages[0]), 'thirds');
+    assert.equal(stageTitle(left.stages[1]), '2 タイル');
+});
+t('step: 一巡する', () => {
+    assert.equal(step(0, 1, 3), 1);
+    assert.equal(step(0, -1, 3), 2);
+    assert.equal(step(2, 4, 3), 0);
+    assert.equal(step(0, 1, 0), 0);
+});
+console.log(`${n} 件 ok`);

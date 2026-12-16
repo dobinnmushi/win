@@ -22,7 +22,7 @@ t('分類の順と名前（設定アプリのグループ名とそろえる）',
         ['窓を選ぶ・移る', '窓を並べる・置く', '保存した並び（セット）', 'グループを作る・直す', 'コマンド', 'win mode']);
 });
 t('節の見出し', () => {
-    assert.deepEqual(secs()[0].subs.map(s => s.title), ['方向・順番', '位置・札で', '名前・印で', '重なり・グループの中で', 'モニタ・デスクトップ']);
+    assert.deepEqual(secs()[0].subs.map(s => s.title), ['方向・順番', '位置・札で', '名前・印で', '重なり・グループの中で', '段', 'モニタ・デスクトップ']);
 });
 t('同じ動作のキーは 1 行にまとめる', () => {
     const r = helpRows(buildKeymap(defaults, 'map <C-h> focus left').map).find(x => x.action === 'focus left');

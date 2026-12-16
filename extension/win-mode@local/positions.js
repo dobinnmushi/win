@@ -116,14 +116,16 @@ export function assignHints(points, rows = HINT_ROWS) {
 }
 
 // 段の最上段のタイル（tiles）と、段の外の窓（shelf）の置き場所（各 {x, y, w, h}）。mon は {x, y, width, height}。
+// map は、本当の位置の枠 → 描く位置の枠（段の範囲を示すときに使う）。
 //   最上段のタイルは重ならない（段は領域の分け方）ので、並べ直さず位置のまま。
 //   棚があるときだけ、最上段を棚の上に収まるよう、縦横同じ倍率（k）で縮めて上の中央に寄せ、棚は画面の下に一列に並べる（高さをそろえ、入らなければ全体を縮める）。
 export function stageLayout(tiles, shelf, mon, {shelfH = 150, pad = 12, gap = 16} = {}) {
     if (!shelf.length)
-        return {k: 1, tiles: tiles.map(r => ({x: r[0], y: r[1], w: r[2], h: r[3]})), shelf: []};
+        return {k: 1, map: r => [...r], tiles: tiles.map(r => ({x: r[0], y: r[1], w: r[2], h: r[3]})), shelf: []};
     const k = Math.max(0.1, (mon.height - shelfH) / mon.height);
     const ox = mon.x + mon.width * (1 - k) / 2;
-    const cells = tiles.map(r => ({x: ox + (r[0] - mon.x) * k, y: mon.y + (r[1] - mon.y) * k, w: r[2] * k, h: r[3] * k}));
+    const map = r => [ox + (r[0] - mon.x) * k, mon.y + (r[1] - mon.y) * k, r[2] * k, r[3] * k];       // 本当の位置 → 描く位置
+    const cells = tiles.map(r => (([x, y, w, h]) => ({x, y, w, h}))(map(r)));
     const h0 = shelfH - 2 * pad;
     const ws = shelf.map(r => r[2] * h0 / Math.max(1, r[3]));
     const avail = mon.width - 2 * pad - gap * (shelf.length - 1);
@@ -135,5 +137,5 @@ export function stageLayout(tiles, shelf, mon, {shelfH = 150, pad = 12, gap = 16
         x += c.w + gap;
         return c;
     });
-    return {k, tiles: cells, shelf: out};
+    return {k, map, tiles: cells, shelf: out};
 }

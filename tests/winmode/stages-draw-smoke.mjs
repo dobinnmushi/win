@@ -95,4 +95,54 @@ const data = {
   assert.deepEqual(w._tiles.filter(t => !t.shelf).map(t => t.top), [null, 2, null], '閉じた窓 1 のタイルは空に');
   console.log('ok 棚がなければ位置のまま・閉じた窓のタイルは空');
 }
+
+{ // 段を選ぶ: a で範囲の段の一覧、n で次、Enter で切り替える（窓を前面に出し、補助プロセスに知らせ、取り直す）
+  frames[7] = [0, 0, 960, 1080]; frames[8] = [960, 0, 960, 1080];
+  order = [7, 8, 1, 2, 3, 5];
+  const raised = [], asked = [];
+  const base = global.get_window_actors;
+  global.get_window_actors = () => order.map(id => { const a = actor(id); a.meta_window.raise = () => raised.push(id);
+                                                    a.meta_window.activate = () => raised.push(`act${id}`); return a; });
+  const w = fresh();
+  w._helper = {request: async r => { asked.push(r); return {ok: true}; }};
+  let refreshed = 0;
+  w._refreshNow = async () => { refreshed++; };
+  const tree = {rect: [0, 0, 1920, 1080], stages: [
+    {key: 's2', expr: null, wins: [1, 2, 3], cells: [{tile: [0, 0, 960, 1080], wins: [1]}, {tile: [960, 0, 480, 1080], wins: [2, 3]},
+                                                   {tile: [1440, 0, 480, 1080], wins: []}]},
+    {key: 's1', expr: 'lr', wins: [7, 8], cells: [{tile: [0, 0, 960, 1080], wins: [7]}, {tile: [960, 0, 960, 1080], wins: [8]}]},
+  ]};
+  w._draw({...data, extras: [], stages: tree});
+  raised.length = 0;                                  // 描いたときに前面の窓を選んだ分は数えない
+  const act = (verb, arg) => w._runAction({action: {verb, args: arg ? [arg] : []}, count: null});
+  act('stage', 'next');
+  assert.equal(w._stagePick, null, 'a の前の n は何もしない');
+  act('stage', 'up');
+  assert.deepEqual([w._stagePick.mode, w._stagePick.idx, w._stagePick.path.length], ['stages', 0, 1]);
+  const list = w._layer.children.find(x => x.style_class === 'winmode-stagelist');
+  assert.equal(list.children.length, 3, '段 2 つと案内');
+  act('stage', 'child');
+  assert.equal(w._stagePick.mode, 'stages', '子の範囲がなければ、そのまま');
+  act('stage', 'next');
+  assert.equal(w._stagePick.idx, 1);
+  act('exit');
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(w._stagePick, null);
+  assert.deepEqual(raised, [7, 8, 'act7'], 'lr の窓を前面に出し、選んでいた位置（左）の窓を前面の窓に');
+  assert.deepEqual(asked, [{op: 'stage', key: 's1'}]);
+  assert.equal(refreshed, 1);
+  // Esc は選ぶのをやめるだけ（モードは抜けない）。ほかの動作を打つと、やめてからその動作
+  act('stage', 'up');
+  let left = false;
+  w._leave = () => { left = true; };
+  act('cancel');
+  assert.equal(w._stagePick, null);
+  assert.equal(left, false);
+  act('stage', 'up');
+  act('focus', 'right');
+  assert.equal(w._stagePick, null);
+  assert.equal(w._sel, 1);
+  global.get_window_actors = base;
+  console.log('ok 段を選んで切り替える');
+}
 console.log('stages draw smoke ok');

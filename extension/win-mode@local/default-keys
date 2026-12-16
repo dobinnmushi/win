@@ -52,6 +52,12 @@ map [ stack prev
 map } loop group next
 map { loop group prev
 
+# 段（同じ範囲に重ねて置いた型。a で範囲を親へ広げ、i で中の子の範囲を選び、n・N で段を選んで Enter で切り替える。Esc でやめる）
+map a stage up          # 今のタイルを含む範囲へ。続けて押すと、その親の範囲へ
+map i stage child       # 今の範囲の中の、子の範囲を選ぶ（n・N で選んで Enter）
+map n stage next        # 段（子の範囲）の一覧で、次を選ぶ
+map N stage prev        # 前を選ぶ
+
 # デスクトップ（gt で次、gT で前、3gt でデスクトップ 3。切り替えたらモードを抜ける）
 map gt desktop next
 map gT desktop prev

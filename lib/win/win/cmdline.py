@@ -4,7 +4,8 @@
   {"op": "complete", "line": "入力中の行"}  → {"start": 最後の語の始まり, "cands": [{"ins", "label", "desc", "wid"?}], "sig": 書式 | null}
   {"op": "run", "line": "実行する行", "via"?: "key"} → {"kind": "done" | "show" | "error", "text": 出力か理由}（via: モードの外のキーから）
   {"op": "history"}                         → {"lines": [履歴（古い順）]}
-  {"op": "slots"}                           → いまの並び {"tiles", "extras", "focus", "base": {"name", "rect"}}（tiles は win slots と同じ。extras は、どのタイルにも入らない窓の重なり）
+  {"op": "stage", "key": 段の名前}           → {"ok": 真偽}（その段を最上段として記録する。窓を前面に出すのは拡張）
+  {"op": "slots"}                           → いまの並び {"tiles", "extras", "focus", "base": {"name", "rect"}, "stages"}（tiles は段の最上段のタイル。extras は段の外の窓（棚）。stages は段の木）
   {"op": "monitors"}                        → {"monitors": [{"name", "rect", "primary"}]}（左から右の順）
   {"op": "monitor", "x": 左上の x, "y": 左上の y} → 以後の依頼の基準のモニタを固定する（x を省くと、前面の窓のいるモニタに従う）。答えは monitors と同じ
   {"op": "windows"}                         → {"windows": [{"id", "sel", "cls", "title", "focus", "min", "mon", "slot", "layer", "layers", "ord"}]}（前面に近い順）
@@ -117,7 +118,8 @@ class CmdLine:
             extras = extra_stacks(wc, stacks, screen)
             focus = next((w["id"] for w in normal_windows(wc) if w.get("focus")), None)
         pack = lambda sts: [{"index": st["index"], "rect": list(st["rect"]), "layers": [w["id"] for w in st["layers"]], "top": st["top"],
-                             **({"empty": True} if st.get("empty") else {}), **({"shelf": True} if st.get("shelf") else {})} for st in sts]
+                             **({"empty": True} if st.get("empty") else {}), **({"shelf": True} if st.get("shelf") else {}),
+                             **({"tile": list(st["tile"])} if st.get("tile") else {})} for st in sts]
         return {"tiles": pack(stacks), "extras": pack(extras), "focus": focus, "base": {"name": screen.name, "rect": list(screen.rect)},
                 "stages": getattr(stacks, "stages", None)}
 
@@ -237,6 +239,9 @@ class CmdLine:
             return self.layout_expr(req.get("expr", ""))
         if op == "history":
             return {"lines": load_history()}
+        if op == "stage":                         # 段の切り替え（win mode の a・i・n・N と Enter）: 段 key を最上段として記録する
+            from . import stagerec
+            return {"ok": bool(stagerec.raise_stage(str(req.get("key", ""))))}
         if op in ("slots", "monitors", "windows", "layouts", "sets", "commands", "groups", "apps", "save_preview", "group_members"):
             return getattr(self, op)()
         return {"error": f"知らない依頼です: {op}"}

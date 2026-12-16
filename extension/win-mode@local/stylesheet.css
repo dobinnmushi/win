@@ -16,6 +16,15 @@
 .winmode-stackicons { background-color: rgba(12, 14, 20, 0.85); border-radius: 10px; padding: 4px 6px; spacing: 4px; }
 .winmode-stackicon { border-radius: 6px; padding: 2px; opacity: 150; }
 .winmode-stackicon.active { background-color: rgba(120, 174, 237, 0.55); opacity: 255; }
+/* 段を選ぶ: 選んでいる範囲の枠と、段の一覧 */
+.winmode-range { border: 3px solid #78aeed; border-radius: 12px; background-color: rgba(120, 174, 237, 0.10); }
+.winmode-stagelist { background-color: rgba(28, 30, 38, 0.97); border-radius: 16px; border: 1px solid rgba(255, 255, 255, 0.12); padding: 12px 16px; spacing: 6px; }
+.winmode-stagerow { spacing: 6px; padding: 4px 8px; border-radius: 8px; }
+.winmode-stagerow.active { background-color: rgba(120, 174, 237, 0.30); }
+.winmode-stagerow-mark { color: #78aeed; font-size: 16px; min-width: 16px; }
+.winmode-stagerow-title { color: #ffffff; font-size: 15px; padding-left: 8px; }
+.winmode-stagerow-empty { border: 2px dashed rgba(255, 255, 255, 0.35); border-radius: 6px; }
+.winmode-stagelist-hint { color: rgba(255, 255, 255, 0.6); font-size: 13px; padding-top: 4px; }
 .winmode-shelf { background-color: rgba(255, 255, 255, 0.06); border-top: 1px solid rgba(255, 255, 255, 0.18); }
 
 /* 画面の下の文字は、白い窓の上でも読めるよう、暗い背景の札にする */
