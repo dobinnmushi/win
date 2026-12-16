@@ -339,6 +339,7 @@ export default class WinMode extends Extension {
         this._hints = null;                // 札の部品は root と一緒に壊れる
         this._stagePick = null;            // 段を選ぶ部品も root と一緒に壊れる
         this._stageList = null;
+        this._visual = null;
         this._enterFrom = null;
         this._lastClick = null;
         if (this._monOverride !== null && this._monOverride !== undefined) { this._monOverride = null; this._helper?.request({op: 'monitor'}).catch(() => {}); }
@@ -489,8 +490,9 @@ export default class WinMode extends Extension {
             else if (r.type === 'operate') this._operate(r);
         }
         if (this._pendingLabel && !this._hints) {                     // 札を出しているあいだは、札の案内を残す
-            this._pendingLabel.text = this._engine.label;
-            this._pendingLabel.visible = !!this._engine.label;           // 空のときは隠す（暗い四角が残らないように）
+            const text = this._visual ? ['範囲を選んでいます', this._engine.label].filter(Boolean).join('   ') : this._engine.label;
+            this._pendingLabel.text = text;
+            this._pendingLabel.visible = !!text;                         // 空のときは隠す（暗い四角が残らないように）
         }
     }
 
@@ -499,14 +501,17 @@ export default class WinMode extends Extension {
         if (this._stagePick && action.verb === 'exit') { this._stageDecide(); return; }
         if (this._stagePick && action.verb === 'cancel') { this._endStagePick(); return; }
         if (this._stagePick && action.verb !== 'stage') this._endStagePick();
+        if (this._visual && action.verb === 'cancel') { this._endVisual(); return; }      // visual mode の Esc は、選ぶのをやめるだけ
         switch (action.verb) {
         case 'focus':
         case 'go': {
             const i = this._resolve(action, count);
             if (i >= 0 && i !== this._sel) this._select(i);
             else if (i < 0 && action.verb === 'focus' && DIRECTIONS.includes(action.args[0])) this._crossMonitor(action.args[0]);   // 端で hjkl: その向きのモニタへ
+            if (this._visual) this._visualAdd();          // visual mode: 動いた先の窓も覆うように、範囲を広げる
             break;
         }
+        case 'visual': this._visualToggle(); break;
         case 'hint':          // f: 札の窓へ移ってモードを抜ける。F（hint stay）: 選んでモードに残る
             this._startHints((it, only) => { this._pickWindow(it.id, only); if (action.args[0] !== 'stay' && this._root) this._leave(); });
             break;
@@ -744,6 +749,7 @@ export default class WinMode extends Extension {
         if (argv[0] === 'win') argv = argv.slice(1);
         if (!argv.length) return null;
         if (routeNative(this, argv)) return null;
+        line = this._withArea(line);                  // visual mode で範囲を選んでいれば、layout・here・place はその範囲に効く
         if (GUI_COMMANDS.has(argv[0])) { await this._runSuspended(line); return null; }
         return this._runLine(line, leave);
     }
@@ -991,6 +997,66 @@ export default class WinMode extends Extension {
         if (this._token === token && this._root) await this._refreshNow();
     }
 
+    // ---- visual mode（v）: hjkl や番号で動いた窓をすべて覆う長方形を選び、place・here・layout の範囲にする ----
+    // 範囲は本当の位置（絶対座標）で持ち、描くときに描いた位置へ写す。もう一度 v か Esc でやめる。
+
+    _visualToggle() {
+        if (this._visual) { this._endVisual(); return; }
+        const t = this._tiles && this._tiles[this._sel];
+        if (!t) { this._notify('選べる窓がありません'); return; }
+        this._visual = {mon: [this._mon.x, this._mon.y], rects: [t.real]};
+        this._drawVisual();
+        this._showVisualLabel();
+    }
+
+    _visualAdd() {
+        const t = this._tiles && this._tiles[this._sel];
+        if (!t || !this._visual) return;
+        this._visual.rects.push(t.real);
+        this._drawVisual();
+    }
+
+    // 選んだ範囲 [x, y, 幅, 高さ]（選んだ窓をすべて覆う最小の長方形）。選んでいなければ null
+    _visualArea() {
+        const v = this._visual;
+        if (!v || !v.rects.length) return null;
+        const x0 = Math.min(...v.rects.map(r => r[0])), y0 = Math.min(...v.rects.map(r => r[1]));
+        const x1 = Math.max(...v.rects.map(r => r[0] + r[2])), y1 = Math.max(...v.rects.map(r => r[1] + r[3]));
+        return [x0, y0, x1 - x0, y1 - y0].map(Math.round);
+    }
+
+    _drawVisual() {
+        const v = this._visual;
+        if (v.actor) v.actor.destroy();
+        const a = this._visualArea();
+        const d = this._toDrawn ? this._toDrawn(a) : a;
+        v.actor = new St.Widget({style_class: 'winmode-visual', x: d[0], y: d[1], width: d[2], height: d[3]});
+        this._layer.add_child(v.actor);
+    }
+
+    _showVisualLabel() {
+        if (!this._pendingLabel) return;
+        this._pendingLabel.text = this._visual ? '範囲を選んでいます' : '';
+        this._pendingLabel.visible = !!this._visual;
+    }
+
+    _endVisual() {
+        const v = this._visual;
+        this._visual = null;
+        if (v && v.actor) v.actor.destroy();
+        this._showVisualLabel();
+    }
+
+    // 範囲を選んでいるとき、layout・here・place の命令に --area を足す（その範囲に効く）。足したら、選ぶのをやめる。
+    _withArea(line) {
+        const a = this._visualArea();
+        if (!a) return line;
+        const m = line.match(/^(\s*(?:win\s+)?)(layout|here|place)(?=\s|$)/);
+        if (!m || /(^|\s)--area(\s|=|$)/.test(line)) return line;
+        this._endVisual();
+        return `${m[1]}${m[2]} --area ${a.join(',')}${line.slice(m[0].length)}`;
+    }
+
     // ---- 段の一覧のモード（z）: 今の段を中心に、親・同じ範囲の段・子・孫を番号つきで並べる ----
     // 番号を押すとその段が新しい中心になり、Enter で中心の段に切り替える。Esc（または z）でやめる。
 
@@ -1097,7 +1163,8 @@ export default class WinMode extends Extension {
     _previewTiles(rects, active) {
         this._clearPreview();
         const box = this._previewBox = new St.Widget({x: 0, y: 0});
-        rects.forEach((r, i) => {
+        rects.forEach((r0, i) => {
+            const r = this._toDrawn ? this._toDrawn(r0) : r0;      // 棚があって最上段を縮めて描いているときは、描いた位置に合わせる
             const t = new St.Widget({style_class: 'winmode-tile' + (i === active ? ' active' : ''), x: r[0], y: r[1], width: r[2], height: r[3]});
             const num = new St.Label({style_class: 'winmode-tile-num', text: `${i + 1}`});
             t.add_child(num);
@@ -1343,6 +1410,11 @@ export default class WinMode extends Extension {
             const inside = tile.shelf || cell.y - this._mon.y < 44;
             num.set_position(inside ? cell.x + 8 : cell.x, inside ? cell.y + 6 : cell.y - 34);
             this._layer.add_child(num);
+        }
+        if (this._visual) {                              // 描き直しても、選んでいる範囲は残す（別のモニタに移ったら、やめる）
+            if (this._visual.mon[0] === this._mon.x && this._visual.mon[1] === this._mon.y) this._drawVisual();
+            else this._visual = null;
+            this._showVisualLabel();
         }
         this._layer.add_child(this._frame);
         if (this._emptyLabel) {

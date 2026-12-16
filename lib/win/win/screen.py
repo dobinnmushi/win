@@ -149,6 +149,17 @@ def load_config():
     return cfg
 
 
+def parse_area(text):
+    """--area の値（x,y,幅,高さ。絶対座標の整数）を (x, y, w, h) にする。読めなければ WinError。"""
+    try:
+        x, y, w, h = (int(round(float(v))) for v in str(text).split(","))
+    except ValueError:
+        raise WinError(tr("範囲は x,y,幅,高さ の 4 つの数で書いてください: {0}").format(text))
+    if w <= 0 or h <= 0:
+        raise WinError(tr("範囲の幅と高さは 1 以上にしてください: {0}").format(text))
+    return (x, y, w, h)
+
+
 def work_area(cfg, screen=None):
     """screen（省くと既定の基準モニタ）の作業領域 (x, y, w, h)。"""
     return (screen or default_screen()).work_area(cfg)

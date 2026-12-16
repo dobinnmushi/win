@@ -173,6 +173,27 @@ before = helper.json
 stagerec.raise_stage("nope")
 check("知らない段の名前では、記録の中身を変えない", json.loads(helper.json) == json.loads(before), True)
 
+# visual mode の範囲（--area）: 書き方の読み取り、place・here の置き先、layout の分け方、補助プロセスの layouts
+check("--area を読む", screen.parse_area("10,20,300.4,400"), (10, 20, 300, 400))
+for bad in ("1,2,3", "a,b,c,d", "0,0,0,10"):
+    try:
+        screen.parse_area(bad)
+        check(f"読めない範囲 {bad} は失敗", "通った", "WinError")
+    except screen.WinError:
+        check(f"読めない範囲 {bad} は失敗", "WinError", "WinError")
+from win import cli, overlay, layouts as wlayouts  # noqa: E402
+par = cli.build_parser()[0]
+check("here・place・layout が --area を受け取る",
+      [par.parse_args(["here", "--area", "0,0,10,10"]).area, par.parse_args(["place", "--area", "0,0,10,10", "1"]).area,
+       par.parse_args(["layout", "--area", "0,0,10,10", "lr"]).area], ["0,0,10,10"] * 3)
+t = overlay.area_target((0, 0, 500, 1000), SCREEN)
+check("範囲の置き先は、その枠に置く（空きと同じ扱い）", (t["id"], t["free"], t["area"], t["abs"]), (None, True, True, (0, 0, 500, 1000)))
+from win.cmdline import CmdLine  # noqa: E402
+cl = CmdLine.__new__(CmdLine)                   # D-Bus に繋がない（範囲を渡せば、モニタを尋ねない）
+lr = next(x for x in cl.layouts([0, 0, 1000, 500])["layouts"] if x["name"] == "lr")
+check("layouts に範囲を添えると、その範囲を分ける", [r[0] + r[2] <= 1000 and r[3] == 500 for r in lr["rects"]], [True, True])
+check("layout_expr も同じ", cl.layout_expr("1,1", [100, 0, 400, 300])["rects"][0][:2], [100, 0])
+
 # 拡張がない（古い）ときは何もしない
 def missing(*a):
     raise stagerec.WinError("no helper")

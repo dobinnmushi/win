@@ -25,6 +25,20 @@ EN = {
         "There are several terminal windows and tabs cannot be matched to windows, so the terminal state is not saved",
     "タイル {0} がありません（いまの並びのタイルは {1} 枚）":
         "Tile {0} does not exist (the current arrangement has {1} tiles)",
+    "範囲は x,y,幅,高さ の 4 つの数で書いてください: {0}":
+        "Write the area as four numbers x,y,width,height: {0}",
+    "範囲の幅と高さは 1 以上にしてください: {0}":
+        "The width and height of the area must be at least 1: {0}",
+    "置き先の範囲（x,y,幅,高さ。win mode の visual mode で選んだ範囲）。省くと、いまの窓の位置":
+        "The destination area (x,y,width,height; the area chosen in win mode's visual mode). If omitted, the current window's position",
+    "置き先の範囲（x,y,幅,高さ。win mode の visual mode で選んだ範囲）。番号の置き先の代わりに使う":
+        "The destination area (x,y,width,height; the area chosen in win mode's visual mode). Used instead of a numbered destination",
+    "型を当てる範囲（x,y,幅,高さ。win mode の visual mode で選んだ範囲）。省くと作業領域全体":
+        "The area to apply the layout to (x,y,width,height; the area chosen in win mode's visual mode). If omitted, the whole work area",
+    "選んだ範囲":
+        "Chosen area",
+    "選んだ範囲に持ってくる":
+        "Bring to the chosen area",
     "タイル {0} は空です（窓がありません）":
         "Tile {0} is empty (it has no windows)",
     "タイル {0} に重なりはありません（窓は 1 枚）":

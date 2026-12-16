@@ -150,11 +150,13 @@ def build_parser():
     p = sub.add_parser("here", help=tr("選んだ窓（先頭 ! でアプリ）を、いまの窓と同じ位置・大きさにして前面に出す"))
     p.add_argument("-m", "--monitor", metavar=tr("画面"), help=MONITOR_HELP)
     p.add_argument("selector", nargs="?", help=tr("窓の指定（クラス・題名の一部）か !コマンド。省くと小窓で選ぶ"))
+    p.add_argument("--area", metavar="x,y,w,h", help=tr("置き先の範囲（x,y,幅,高さ。win mode の visual mode で選んだ範囲）。省くと、いまの窓の位置"))
     p.set_defaults(fn=cmd_here)
 
     p = sub.add_parser("place", help=tr("置き先（番号のタイル・前面の窓・空きスペース）に、選んだ窓を重ねる（窓を省くと小窓。←→ で置き先を動かせる）"))
     p.add_argument("-m", "--monitor", metavar=tr("画面"), help=MONITOR_HELP)
     p.add_argument("--min", action="store_true", help=tr("置き先にあった元の窓を最小化する"))
+    p.add_argument("--area", metavar="x,y,w,h", help=tr("置き先の範囲（x,y,幅,高さ。win mode の visual mode で選んだ範囲）。番号の置き先の代わりに使う"))
     p.add_argument("n", nargs="?", default="0", help=tr("はじめの置き先。タイルの番号（0 は前面の窓の位置）か free（いちばん広い空きスペース）"))
     p.add_argument("window", nargs="?", help=tr("置く窓（クラス・題名の一部、@left など）か !コマンド。省くと小窓で選ぶ"))
     p.set_defaults(fn=cmd_place)
@@ -215,6 +217,7 @@ def build_parser():
     p.add_argument("--pick", action="store_true", help=tr("対話モードで、タイルごとに窓の一覧を自動で出す"))
     p.add_argument("--no-preview", action="store_true", help=tr("（--text 用）画面上の番号表示を出さない"))
     p.add_argument("-m", "--monitor", metavar=tr("画面"), help=MONITOR_HELP)
+    p.add_argument("--area", metavar="x,y,w,h", help=tr("型を当てる範囲（x,y,幅,高さ。win mode の visual mode で選んだ範囲）。省くと作業領域全体"))
     p.set_defaults(fn=cmd_layout)
 
     p = sub.add_parser("move", help=tr("窓を移動する"))

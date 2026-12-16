@@ -212,8 +212,12 @@ def cmd_place(args):
         except ValueError:
             raise WinError(tr("置き先は、タイルの番号（0 は前面の窓）か free です: {0}").format(args.n))
     screen = default_screen()
-    targets, fidx = place_targets(wc, front, True, screen=screen)
-    index = place_initial(targets, fidx, n)
+    if getattr(args, "area", None):                      # visual mode で選んだ範囲を置き先にする（番号の置き先は使わない）
+        from .screen import parse_area
+        targets, index, n = [area_target(parse_area(args.area), screen)], 0, 0
+    else:
+        targets, fidx = place_targets(wc, front, True, screen=screen)
+        index = place_initial(targets, fidx, n)
     if args.window:
         tid = targets[index]["id"]
         cands = [w for w in reversed(normal_windows(wc)) if w["id"] != tid]
@@ -425,6 +429,14 @@ def cmd_here(args):
     return cmd_place(args)
 
 
+def area_target(area, screen):
+    """--area の範囲を、置き先の候補 1 つにする（空きスペースと同じく、枠 abs に置く）。"""
+    ax, ay, aw, ah = screen.work_area(load_config())
+    x, y, w, h = area
+    return {"id": None, "free": True, "area": True, "abs": (x, y, w, h), "norm": ((x - ax) / aw, (y - ay) / ah, w / aw, h / ah),
+            "label": tr("選んだ範囲"), "c": (x + w / 2, y + h / 2)}
+
+
 def gui_place(wc, front, screen, targets, index, minimize=False):
     """絞り込みの小窓（Dialog）で窓（先頭 ! でアプリ）を選び、置き先と同じ形にして前面に出す。左右矢印で置き先を隣の候補
     （端を越えたら隣のモニタ）へ動かせる。"""
@@ -433,7 +445,7 @@ def gui_place(wc, front, screen, targets, index, minimize=False):
     def show(d, notice=""):
         """いまの置き先に合わせて、題名・候補の窓（置き先の窓自身は除く）・地図を渡す。"""
         t = targets[index]
-        d.title = (tr("ここに持ってくる") if t["id"] == front["id"] else
+        d.title = (tr("選んだ範囲に持ってくる") if t.get("area") else tr("ここに持ってくる") if t["id"] == front["id"] else
                    tr("空きスペースに持ってくる") if t.get("free") else tr("タイル {0}（{1}）に持ってくる").format((index + 1), t['label']))
         d.rows([Item(window_row_title(w, wc.details(w["id"])), w.get("wm_class") or "", icon_for_class(w.get("wm_class")), w)
                 for w in reversed(normal_windows(wc)) if w["id"] != t["id"]])
@@ -442,7 +454,7 @@ def gui_place(wc, front, screen, targets, index, minimize=False):
         d.notice(notice)
 
     chosen, placed = None, False
-    with Dialog(hint=HERE_HINT, launch=True, keys=("Left", "Right"), chip=tr("開いている窓"), window_title=tr("窓を並べる"), placeholder=tr("文字で絞り込み　先頭に！でアプリを探して新規起動"),
+    with Dialog(hint=HERE_HINT, launch=True, keys=() if targets[index].get("area") else ("Left", "Right"), chip=tr("開いている窓"), window_title=tr("窓を並べる"), placeholder=tr("文字で絞り込み　先頭に！でアプリを探して新規起動"),
                 screen=screen) as d:
         show(d)
         for ev in d.events():

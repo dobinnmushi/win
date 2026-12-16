@@ -114,6 +114,11 @@ function launchProviders(ext, picker) {
     };
 }
 
+// visual mode で範囲を選んでいれば、命令に --area を足す（extension.js の _withArea）
+function withArea(ext, line) {
+    return ext._withArea ? ext._withArea(line) : line;
+}
+
 function failed(ext, e) {
     ext._notify(`選択肢を取れません: ${e.message.split('\n')[0]}`);
 }
@@ -124,10 +129,10 @@ async function here(ext) {
     try { items = await windowItems(ext, {skipFocus: true}); } catch (e) { failed(ext, e); return; }
     if (!ext._root) return;
     ext._picker.open({
-        title: '重ねる', placeholder: '窓を絞り込み（アプリ名で新規起動も。! はアプリだけ）', items, ...launchProviders(ext, ext._picker),
+        title: ext._visualArea && ext._visualArea() ? '選んだ範囲に置く' : '重ねる', placeholder: '窓を絞り込み（アプリ名で新規起動も。! はアプリだけ）', items, ...launchProviders(ext, ext._picker),
         hint: '↑↓ 選択   Enter 重ねる   Esc 取り消し',
         onHighlight: it => ext._preview(it && it.value && it.value.id ? it.value.id : null),
-        onSelect: it => { ext._preview(null); ext._runLine(`here ${quote(it.value.sel)}`, true); },
+        onSelect: it => { ext._preview(null); ext._runLine(withArea(ext, `here ${quote(it.value.sel)}`), true); },
         onCancel: () => ext._preview(null),
     });
 }
@@ -187,7 +192,8 @@ async function stackList(ext) {
 
 async function layout(ext, fixedName) {
     let res;
-    try { res = await ext._helper.request({op: 'layouts'}); } catch (e) { failed(ext, e); return; }
+    const area = ext._visualArea ? ext._visualArea() : null;           // visual mode で選んだ範囲（あれば、その範囲だけを分ける）
+    try { res = await ext._helper.request(area ? {op: 'layouts', area} : {op: 'layouts'}); } catch (e) { failed(ext, e); return; }
     if (!ext._root) return;
     const layouts = res.layouts;
     if (fixedName) {
@@ -201,7 +207,7 @@ async function layout(ext, fixedName) {
     const exprCache = new Map();                       // 式 → 当てはめた結果（{rects, n, ...} か {error}）
     const resolveExpr = async text => {
         if (!exprCache.has(text)) {
-            try { exprCache.set(text, await ext._helper.request({op: 'layout_expr', expr: text})); }
+            try { exprCache.set(text, await ext._helper.request(area ? {op: 'layout_expr', expr: text, area} : {op: 'layout_expr', expr: text})); }
             catch (e) { exprCache.set(text, {error: String(e)}); }
         }
         return exprCache.get(text);
@@ -231,7 +237,7 @@ async function layout(ext, fixedName) {
                 if (!ext._root) return;
                 l = r;
             }
-            if (via === 'tab') { ext._clearPreview(); ext._runLine(`layout ${quote(l.name)}`, true); } else tileLoop(ext, l);
+            if (via === 'tab') { ext._clearPreview(); ext._runLine(withArea(ext, `layout ${quote(l.name)}`), true); } else tileLoop(ext, l);
         },
         onCancel: () => ext._clearPreview(),
     });
@@ -261,7 +267,7 @@ async function tileLoop(ext, l) {
     };
     const finish = auto => {
         ext._clearPreview();
-        ext._runLine(`layout ${quote(l.name)} ${assigned.map(quote).join(' ')}${auto ? ' ...' : ''}`.trim(), true);
+        ext._runLine(withArea(ext, `layout ${quote(l.name)} ${assigned.map(quote).join(' ')}${auto ? ' ...' : ''}`.trim()), true);
     };
     step(0);
 }

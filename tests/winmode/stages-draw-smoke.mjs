@@ -195,6 +195,54 @@ const data = {
   console.log('ok z で段の一覧をたどって切り替える');
 }
 
+{ // v: visual mode。hjkl・番号で動いた窓をすべて覆う範囲を選び、layout・here・place に --area を足す
+  order = [1, 2, 3, 5];
+  const w = fresh();
+  w._pendingLabel = {text: '', visible: false};
+  w._draw({...data, extras: []});                       // 棚なし: 描いた位置は本当の位置のまま
+  const act = (verb, arg, count = null) => w._runAction({action: {verb, args: arg ? [arg] : []}, count});
+  act('visual');
+  assert.deepEqual(w._visualArea(), [0, 0, 960, 1080], '始まりは今のタイル（左半分の窓 1）');
+  assert.ok(w._pendingLabel.visible && w._pendingLabel.text.includes('範囲'));
+  act('focus', 'right');
+  assert.deepEqual(w._visualArea(), [0, 0, 1440, 1080], 'l で動いた先の窓まで覆う');
+  const vis = () => w._layer.children.filter(x => x.style_class === 'winmode-visual' && !x.destroyed);
+  assert.equal(vis().length, 1, '青い範囲は 1 枚');
+  assert.deepEqual([vis()[0].x, vis()[0].width], [0, 1440]);
+  act('go', null, 1);                                     // 1G: 番号の窓へ（visual mode は抜けない）
+  assert.ok(w._visual, '番号で動いても visual mode のまま');
+  assert.deepEqual(w._visualArea(), [0, 0, 1440, 1080]);
+  w._draw({...data, extras: []});                         // 描き直しても範囲は残る
+  assert.equal(vis().length, 1);
+  assert.equal(w._withArea('layout'), 'layout --area 0,0,1440,1080', '範囲に効く命令に --area を足す');
+  assert.equal(w._visual, null, '足したら選ぶのをやめる');
+  assert.equal(w._withArea('layout lr'), 'layout lr', '選んでいなければそのまま');
+  act('visual');
+  assert.equal(w._withArea('min'), 'min', '範囲に効かない命令には足さない');
+  assert.equal(w._withArea("win place 1 'firefox'"), "win place --area 0,0,960,1080 1 'firefox'");
+  act('visual'); act('visual');
+  assert.equal(w._visual, null, 'もう一度 v でやめる');
+  act('visual');
+  assert.equal(w._withArea('here --area 1,2,3,4'), 'here --area 1,2,3,4', 'すでに --area があれば足さない');
+  act('cancel');
+  assert.equal(w._visual, null, 'Esc は選ぶのをやめるだけ');
+  assert.ok(w._root, 'モードは抜けない');
+  // 型の小窓（t）: 範囲を添えて型の位置を尋ね、決めたら --area つきで実行する
+  const {nativeFlow} = await import(dir + '/flows.js');
+  const asked = [], ran = [];
+  w._helper = {request: async r => { asked.push(r); return {layouts: [{name: 'lr', expr: 'lr', n: 2, rects: [[0, 0, 720, 1080], [720, 0, 720, 1080]]}]}; }};
+  w._runLine = (line) => { ran.push(line); return Promise.resolve(null); };
+  w._clearPreview = () => {}; w._previewTiles = () => {};
+  let opened = null;
+  w._picker = {open: o => { opened = o; }};
+  act('visual'); act('focus', 'right');
+  await nativeFlow(['layout'])(w);
+  assert.deepEqual(asked[0], {op: 'layouts', area: [0, 0, 1440, 1080]});
+  await opened.onSelect({value: {name: 'lr', expr: null}}, 'tab');
+  assert.deepEqual(ran, ['layout --area 0,0,1440,1080 lr']);
+  console.log('ok v で範囲を選び、layout・here・place に渡す');
+}
+
 { // f の格子: 下の段の窓にも札。ふつうに打つと段ごと、Shift 付きはその窓だけ（棚に浮いて描く）
   order = [7, 8, 1, 2, 3, 5];
   const raised = [], asked = [];

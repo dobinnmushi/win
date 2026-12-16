@@ -50,7 +50,7 @@ def gui_layout_flow(wc, args, cfg, area, gap):
         items.append({"name": name, "expr": expr, "n": len(r),
                       "rects": [((x - ax) / aw, (y - ay) / ah, w / aw, h / ah) for x, y, w, h in r]})
     mons, mon = monitors_for_preview(cfg)
-    many = len(mons) > 1
+    many = len(mons) > 1 and not getattr(args, "area", None)      # 範囲を決めて呼ばれたら、並べる先のモニタは選ばせない
 
     def title():
         return tr("型を選ぶ") + (tr("（並べる先: {0}）").format(mons[mon]['name']) if many else "")

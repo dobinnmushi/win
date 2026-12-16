@@ -39,6 +39,7 @@ map : cmdline
 
 # win の命令（右側は `win ...` の命令。選択の小窓を開く命令でも、実行のあいだはモードを外して、終わると戻る）
 map t win layout        # 型で分割配置
+map v visual            # 範囲を選ぶ（visual mode）。hjkl・番号で動いた窓をすべて覆う範囲が青くなり、t・o・:place がその範囲に効く。もう一度 v か Esc でやめる
 map o win here          # 選んだ窓を、今の窓と同じ位置に重ねる
 map r win run           # 登録したコマンドを一覧から実行
 map s win set           # 保存した窓の並び（セット）を適用

@@ -9,7 +9,8 @@
   {"op": "monitors"}                        → {"monitors": [{"name", "rect", "primary"}]}（左から右の順）
   {"op": "monitor", "x": 左上の x, "y": 左上の y} → 以後の依頼の基準のモニタを固定する（x を省くと、前面の窓のいるモニタに従う）。答えは monitors と同じ
   {"op": "windows"}                         → {"windows": [{"id", "sel", "cls", "title", "focus", "min", "mon", "slot", "layer", "layers", "ord"}]}（前面に近い順）
-  {"op": "layouts"}                         → {"layouts": [{"name", "expr", "n", "rects": [[x, y, w, h]…]}]}（基準のモニタの作業領域に当てはめた、タイルの位置）
+  {"op": "layouts"}                         → {"layouts": [{"name", "expr", "n", "rects": [[x, y, w, h]…]}]}（基準のモニタの作業領域に当てはめた、タイルの位置。
+                                              "area": [x, y, w, h] を添えると、その範囲に当てはめる。layout_expr も同じ）
   {"op": "save_preview"} / {"op": "group_members"} → セット保存の中身 / グループごとのメンバー
   {"op": "apps"}                            → {"apps": [{"name", "desc", "icon", "cmd"}]}（起動できるアプリ）
   {"op": "sets"} / {"op": "commands"} / {"op": "groups"} → 選択の一覧に出す行 [{"name", "desc"}]
@@ -160,9 +161,9 @@ class CmdLine:
                             "layer": pl.get("layer", 0), "layers": pl.get("layers", 0), "ord": ords[w["id"]] if same[w.get("wm_class")] > 1 else 0})
         return {"windows": out}
 
-    def layouts(self):
+    def layouts(self, area=None):
         cfg = load_config()
-        area = default_screen().work_area(cfg)
+        area = tuple(area) if area else default_screen().work_area(cfg)
         items = []
         for name, expr in cfg["layouts"].items():
             try:
@@ -172,11 +173,11 @@ class CmdLine:
             items.append({"name": name, "expr": expr, "n": len(rects), "rects": [list(r) for r in rects]})
         return {"layouts": items, "area": list(area)}
 
-    def layout_expr(self, expr):
-        """打たれた型の名前・式を、基準のモニタの作業領域に当てはめる。読めない式は {"error"}。"""
+    def layout_expr(self, expr, area=None):
+        """打たれた型の名前・式を、基準のモニタの作業領域（area があれば、その範囲）に当てはめる。読めない式は {"error"}。"""
         cfg = load_config()
         try:
-            rects = compute_rects(resolve_layout(cfg, expr), default_screen().work_area(cfg), cfg["gap"])
+            rects = compute_rects(resolve_layout(cfg, expr), tuple(area) if area else default_screen().work_area(cfg), cfg["gap"])
         except WinError as e:
             return {"error": str(e)}
         return {"name": expr, "expr": resolve_layout(cfg, expr), "n": len(rects), "rects": [list(r) for r in rects]}
@@ -236,12 +237,14 @@ class CmdLine:
         if op == "run":
             return self.run(req.get("line", ""), req.get("via"))
         if op == "layout_expr":
-            return self.layout_expr(req.get("expr", ""))
+            return self.layout_expr(req.get("expr", ""), req.get("area"))
         if op == "history":
             return {"lines": load_history()}
         if op == "stage":                         # 段の切り替え（win mode の a・i・n・N と Enter）: 段 key を最上段として記録する
             from . import stagerec
             return {"ok": bool(stagerec.raise_stage(str(req.get("key", ""))))}
+        if op == "layouts" and req.get("area"):    # visual mode で選んだ範囲に当てはめた位置
+            return self.layouts(req.get("area"))
         if op in ("slots", "monitors", "windows", "layouts", "sets", "commands", "groups", "apps", "save_preview", "group_members"):
             return getattr(self, op)()
         return {"error": f"知らない依頼です: {op}"}

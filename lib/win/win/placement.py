@@ -308,6 +308,9 @@ def cmd_layout(args):
     gap = cfg["gap"] if args.gap is None else args.gap
     screen = find_screen(args.monitor) if getattr(args, "monitor", None) else default_screen()
     area = screen.work_area(cfg)
+    if getattr(args, "area", None):                       # visual mode で選んだ範囲だけを、型で分ける
+        from .screen import parse_area
+        area = parse_area(args.area)
     if args.layout is None:
         if not single_instance("layout"):                 # 小窓がすでに開いている: 重ねて開かず、その小窓を前面に出す
             return 0
