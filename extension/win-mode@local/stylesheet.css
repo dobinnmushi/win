@@ -28,6 +28,8 @@
 .winmode-stagerow-mark { color: #78aeed; font-size: 16px; min-width: 16px; }
 .winmode-stagerow-title { color: #ffffff; font-size: 15px; padding-left: 8px; }
 .winmode-stagerow-empty { border: 2px dashed rgba(255, 255, 255, 0.35); border-radius: 6px; }
+.winmode-stagelist-head { color: #78aeed; font-size: 13px; font-weight: bold; padding-top: 4px; }
+.winmode-stagelist-branch { color: rgba(255, 255, 255, 0.55); font-size: 12px; padding-left: 24px; }
 .winmode-stagelist-hint { color: rgba(255, 255, 255, 0.6); font-size: 13px; padding-top: 4px; }
 .winmode-shelf { background-color: rgba(255, 255, 255, 0.06); border-top: 1px solid rgba(255, 255, 255, 0.18); }
 

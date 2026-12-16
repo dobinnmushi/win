@@ -86,3 +86,27 @@ export function stagePath(tree, key) {
     };
     return (tree && walk(tree)) || [];
 }
+
+// 段の一覧のモード（z）に並べる、段 key の近くの段。番号は 1 から max まで（近いものから: 親 → 同じ範囲の段 → 子 → 孫）。
+//   parents:  たどる親の段（外側から順。近い親から番号）   here: [その段, 同じ範囲のほかの段…]
+//   children: 子の範囲ごとの段の列 [{node, stages: [...]}]   grand: 孫の範囲ごと（子の範囲の各段の、子の範囲）
+// 各段は {stage, num}（num は番号。番号が尽きたものは並べない。中心の段は num が 0）。見つからなければ null。
+export function relatives(tree, key, {max = 9, parents: maxParents = 3} = {}) {
+    const path = stagePath(tree, key);
+    if (!path.length) return null;
+    const {node, stage} = path[path.length - 1];
+    let num = 0;
+    const take = st => (num < max ? {stage: st, num: ++num} : null);
+    const parents = path.slice(0, -1).reverse().slice(0, maxParents).map(x => take(x.stage)).filter(Boolean).reverse();
+    const here = [{stage, num: 0}, ...node.stages.filter(st => st !== stage).map(take).filter(Boolean)];
+    const kids = st => st.cells.filter(c => c.node).map(c => c.node);
+    const children = kids(stage).map(n => ({node: n, stages: n.stages.map(take).filter(Boolean)})).filter(g => g.stages.length);
+    const grand = [];
+    for (const g of children)
+        for (const {stage: st} of g.stages)
+            for (const n of kids(st)) {
+                const stages = n.stages.map(take).filter(Boolean);
+                if (stages.length) grand.push({node: n, stages});
+            }
+    return {node, stage, parents, here, children, grand};
+}

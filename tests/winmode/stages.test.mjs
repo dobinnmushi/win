@@ -1,6 +1,6 @@
 // extension/win-mode@local/stages.js（段の木をたどる計算）の試験。使い方: node tests/winmode/stages.test.mjs
 import assert from 'node:assert/strict';
-import {allStageWindows, childNodes, inside, pathTo, raiseList, stagePath, stageTiles, stageTitle, step} from '../../extension/win-mode@local/stages.js';
+import {allStageWindows, childNodes, inside, pathTo, raiseList, relatives, stagePath, stageTiles, stageTitle, step} from '../../extension/win-mode@local/stages.js';
 
 let n = 0;
 const t = (name, f) => { f(); n++; console.log(`ok ${name}`); };
@@ -57,5 +57,22 @@ t('stagePath: 根から、その段を含む親の段をたどる', () => {
     assert.deepEqual(stagePath(tree, 's2').map(x => x.stage.key), ['s1', 's2']);
     assert.deepEqual(stagePath(tree, 's0').map(x => x.stage.key), ['s0']);
     assert.deepEqual(stagePath(tree, 'nope'), []);
+});
+t('relatives: 中心の段・親・同じ範囲の段・子の枝に、近い順に番号', () => {
+    const r = relatives(tree, 's3');
+    assert.equal(r.stage.key, 's3');
+    assert.deepEqual(r.parents.map(e => [e.stage.key, e.num]), [['s1', 1]]);
+    assert.deepEqual(r.here.map(e => [e.stage.key, e.num]), [['s3', 0], ['s2', 2]]);
+    assert.deepEqual(r.children, []);
+    const top = relatives(tree, 's1');
+    assert.deepEqual(top.parents, []);
+    assert.deepEqual(top.here.map(e => [e.stage.key, e.num]), [['s1', 0], ['s0', 1]]);
+    assert.deepEqual(top.children.map(g => g.stages.map(e => [e.stage.key, e.num])), [[['s3', 2], ['s2', 3]]]);
+    assert.equal(relatives(tree, 'nope'), null);
+});
+t('relatives: 番号は max まで。尽きた段は並べない', () => {
+    const top = relatives(tree, 's1', {max: 2});
+    assert.deepEqual(top.children.map(g => g.stages.map(e => e.num)), [[2]]);
+    assert.deepEqual(relatives(tree, 's1', {max: 1}).children, []);
 });
 console.log(`${n} 件 ok`);

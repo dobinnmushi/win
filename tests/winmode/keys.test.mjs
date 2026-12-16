@@ -44,7 +44,7 @@ t('途中の Esc は入力を捨てる。何もなければ cancel', () => {
     assert.equal(one(eng, ['j']).count, null);
     assert.equal(one(eng, ['Escape']).action.text, 'cancel');
 });
-t('どれにも当たらない', () => { const r = one(mk().eng, ['z']); assert.equal(r.type, 'none'); });
+t('どれにも当たらない', () => { const r = one(mk().eng, ['Q']); assert.equal(r.type, 'none'); });
 t('0 だけは回数にならない', () => assert.equal(one(mk().eng, ['0']).type, 'none'));
 t('undo と回数', () => { const r = one(mk().eng, ['3', 'u']); assert.equal(r.action.verb, 'undo'); assert.equal(r.count, 3); });
 t('設定: 足す・外す・全消し・注釈・誤り', () => {

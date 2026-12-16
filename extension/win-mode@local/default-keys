@@ -57,6 +57,7 @@ map a stage up          # 今のタイルを含む範囲へ。続けて押すと
 map i stage child       # 今の範囲の中の、子の範囲を選ぶ（n・N で選んで Enter）
 map n stage next        # 段（子の範囲）の一覧で、次を選ぶ
 map N stage prev        # 前を選ぶ
+map z stage list        # 段の一覧のモード（今の段を中心に、親・同じ範囲・子の段を番号つきで並べる。番号でたどり、Enter で切り替える）
 
 # デスクトップ（gt で次、gT で前、3gt でデスクトップ 3。切り替えたらモードを抜ける）
 map gt desktop next

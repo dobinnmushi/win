@@ -146,6 +146,55 @@ const data = {
   console.log('ok 段を選んで切り替える');
 }
 
+{ // z: 段の一覧のモード。番号でたどり（中心が変わる）、Enter で中心の段に切り替える。Esc はやめるだけ
+  order = [7, 8, 1, 2, 3, 5];
+  const raised = [], asked = [];
+  const base = global.get_window_actors;
+  global.get_window_actors = () => order.map(id => { const a = actor(id); a.meta_window.raise = () => raised.push(id);
+                                                    a.meta_window.activate = () => raised.push(`act${id}`); return a; });
+  const left = {rect: [0, 0, 1440, 1080], stages: [
+    {key: 's3', expr: null, wins: [1, 2], cells: [{tile: [0, 0, 960, 1080], wins: [1]}, {tile: [960, 0, 480, 1080], wins: [2]}]},
+  ]};
+  const tree = {rect: [0, 0, 1920, 1080], stages: [
+    {key: 's2', expr: null, wins: [3], cells: [{node: left}, {tile: [1440, 0, 480, 1080], wins: [3]}]},
+    {key: 's1', expr: 'lr', wins: [7, 8], cells: [{tile: [0, 0, 960, 1080], wins: [7]}, {tile: [960, 0, 960, 1080], wins: [8]}]},
+  ]};
+  const w = fresh();
+  w._helper = {request: async r => { asked.push(r); return {ok: true}; }};
+  w._refreshNow = async () => {};
+  w._pendingLabel = {text: '', visible: false};
+  w._draw({tiles: [{index: 1, rect: [0, 0, 960, 1080], layers: [1], top: 1, tile: [0, 0, 960, 1080]},
+                   {index: 2, rect: [960, 0, 480, 1080], layers: [2], top: 2, tile: [960, 0, 480, 1080]},
+                   {index: 3, rect: [1440, 0, 480, 1080], layers: [3], top: 3, tile: [1440, 0, 480, 1080]}],
+           extras: [], focus: 1, stages: tree});
+  raised.length = 0;
+  w._runAction({action: {verb: 'stage', args: ['list']}, count: null});
+  assert.equal(w._stageList.key, 's3', '選んでいるタイルを含む最小の範囲の段が中心');
+  const rows = () => w._layer.children.find(x => x.style_class === 'winmode-stagelist').children
+      .filter(x => typeof x.style_class === 'string' && x.style_class.startsWith('winmode-stagerow')).length;
+  assert.equal(rows(), 2, '親 s2 と中心 s3 の 2 行（lr の s1 は親の範囲の段なので、親を中心にすると並ぶ）');
+  assert.deepEqual(w._stageList.entries.map(e => [e.stage.key, e.num]), [['s2', 1]]);
+  w._stageListKey('1');
+  assert.equal(w._stageList.key, 's2', '番号で中心が変わる');
+  assert.deepEqual(w._stageList.entries.map(e => [e.stage.key, e.num]), [['s1', 1], ['s3', 2]]);
+  w._stageListKey('5');
+  assert.equal(w._stageList.key, 's2', 'ない番号は知らせるだけ');
+  w._stageListKey('1');
+  w._stageListKey('Return');
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(w._stageList, null);
+  assert.deepEqual(asked, [{op: 'stage', key: 's1'}], 'Enter で中心の段（lr）に切り替える');
+  assert.ok(raised.includes(7) && raised.includes(8));
+  asked.length = 0;
+  w._runAction({action: {verb: 'stage', args: ['list']}, count: null});
+  w._stageListKey('Escape');
+  assert.equal(w._stageList, null);
+  assert.ok(w._layer.children.filter(x => x.style_class === 'winmode-stagelist').every(x => x.destroyed), '一覧は消える');
+  assert.deepEqual(asked, []);
+  global.get_window_actors = base;
+  console.log('ok z で段の一覧をたどって切り替える');
+}
+
 { // f の格子: 下の段の窓にも札。ふつうに打つと段ごと、Shift 付きはその窓だけ（棚に浮いて描く）
   order = [7, 8, 1, 2, 3, 5];
   const raised = [], asked = [];
