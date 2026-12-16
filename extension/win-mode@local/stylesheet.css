@@ -6,6 +6,7 @@
     border-radius: 999px; padding: 2px 10px;
 }
 .winmode-badge-shelf { font-size: 13px; padding: 1px 8px; }
+.winmode-badge-float { background-color: #f5c211; }
 /* 基準でないモニタを暗くする・基準のモニタの札 */
 .winmode-shade { background-color: rgba(0, 0, 0, 0.55); }
 .winmode-monchip { color: #0b1020; background-color: #78aeed; font-weight: bold; font-size: 15px; border-radius: 999px; padding: 4px 16px; }
@@ -16,6 +17,9 @@
 .winmode-stackicons { background-color: rgba(12, 14, 20, 0.85); border-radius: 10px; padding: 4px 6px; spacing: 4px; }
 .winmode-stackicon { border-radius: 6px; padding: 2px; opacity: 150; }
 .winmode-stackicon.active { background-color: rgba(120, 174, 237, 0.55); opacity: 255; }
+/* f の格子: 背景と、窓の名前の札 */
+.winmode-grid { background-color: rgba(12, 14, 20, 0.92); }
+.winmode-wlabel { color: rgba(255, 255, 255, 0.8); font-size: 13px; }
 /* 段を選ぶ: 選んでいる範囲の枠と、段の一覧 */
 .winmode-range { border: 3px solid #78aeed; border-radius: 12px; background-color: rgba(120, 174, 237, 0.10); }
 .winmode-stagelist { background-color: rgba(28, 30, 38, 0.97); border-radius: 16px; border: 1px solid rgba(255, 255, 255, 0.12); padding: 12px 16px; spacing: 6px; }

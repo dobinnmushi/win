@@ -145,4 +145,69 @@ const data = {
   global.get_window_actors = base;
   console.log('ok 段を選んで切り替える');
 }
+
+{ // f の格子: 下の段の窓にも札。ふつうに打つと段ごと、Shift 付きはその窓だけ（棚に浮いて描く）
+  order = [7, 8, 1, 2, 3, 5];
+  const raised = [], asked = [];
+  const base = global.get_window_actors;
+  global.get_window_actors = () => order.map(id => {
+    const a = actor(id);
+    Object.assign(a.meta_window, {raise: () => raised.push(id), activate: () => raised.push(`act${id}`), get_title: () => ''});
+    return a;
+  });
+  const tree = {rect: [0, 0, 1920, 1080], stages: [
+    {key: 's2', expr: null, wins: [1, 2, 3], cells: [{tile: [0, 0, 960, 1080], wins: [1]}, {tile: [960, 0, 480, 1080], wins: [2, 3]},
+                                                   {tile: [1440, 0, 480, 1080], wins: []}]},
+    {key: 's1', expr: 'lr', wins: [7, 8], cells: [{tile: [0, 0, 960, 1080], wins: [7]}, {tile: [960, 0, 960, 1080], wins: [8]}]},
+  ]};
+  const mk = () => {
+    const w = fresh();
+    w._helper = {request: async r => { asked.push(r); return {ok: true}; }};
+    w._refreshNow = async () => {};
+    w._leave = () => { w._root = null; };
+    w._pendingLabel = {text: '', visible: false};
+    w._draw({...data, stages: tree});
+    raised.length = 0; asked.length = 0;
+    return w;
+  };
+  const act = (w, verb, arg) => w._runAction({action: {verb, args: arg ? [arg] : []}, count: null});
+  let w = mk();
+  act(w, 'hint', 'stay');
+  assert.deepEqual(w._hints.items.map(it => it.id), [1, 3, 2, 7, 8, 5], '最上段（重なりは手前から）→ 下の段 → 棚');
+  const lab = id => w._hints.items.find(it => it.id === id).label;
+  w._hintKey(lab(7));
+  await new Promise(r => setTimeout(r, 0));
+  assert.deepEqual(raised, [7, 8, 'act7'], 'ふつうの札: 窓 7 のいる段（lr）ごと前に出し、窓 7 を前面に');
+  assert.deepEqual(asked, [{op: 'stage', key: 's1'}]);
+  assert.equal(w._hints, null);
+  assert.ok(w._root, 'F は残る');
+
+  w = mk();
+  act(w, 'hint', 'stay');
+  w._hintKey(lab(8).toUpperCase());
+  assert.deepEqual(raised, ['act8', 'act8'], 'Shift 付き: 窓 8 だけを前に出す（描き直して、棚の窓 8 を選ぶ）');
+  assert.deepEqual(asked, [], '段の記録は変えない');
+  const fl = w._tiles.find(t => t.float);
+  assert.deepEqual([fl.index, fl.top, fl.shelf], [5, 8, true], '浮いた窓は棚の続きの番号');
+  assert.equal(w._tiles[w._sel], fl);
+  assert.ok(w._layer.children.some(x => typeof x.style_class === 'string' && x.style_class.includes('winmode-badge-float')));
+  // 次に段を切り替えると、浮いている扱いをやめる
+  w._switchStage(tree.stages[1]);
+  assert.equal(w._floating.size, 0);
+
+  w = mk();                                          // f は選んで抜ける
+  act(w, 'hint');
+  w._hintKey(lab(1));
+  assert.equal(w._root, null);
+  // df は、下の段の窓も閉じられる
+  w = mk();
+  let closed = null;
+  w._actors.get(7).meta_window.delete = () => { closed = 7; };
+  w._refreshSoon = () => {};
+  w._operate({action: {verb: 'close'}, count: null, motion: {verb: 'hint'}, target: null});
+  w._hintKey(lab(7));
+  assert.equal(closed, 7);
+  global.get_window_actors = base;
+  console.log('ok f の格子・Shift で窓だけ・df');
+}
 console.log('stages draw smoke ok');

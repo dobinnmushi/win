@@ -1,6 +1,6 @@
 // extension/win-mode@local/stages.js（段の木をたどる計算）の試験。使い方: node tests/winmode/stages.test.mjs
 import assert from 'node:assert/strict';
-import {childNodes, inside, pathTo, raiseList, stageTiles, stageTitle, step} from '../../extension/win-mode@local/stages.js';
+import {allStageWindows, childNodes, inside, pathTo, raiseList, stagePath, stageTiles, stageTitle, step} from '../../extension/win-mode@local/stages.js';
 
 let n = 0;
 const t = (name, f) => { f(); n++; console.log(`ok ${name}`); };
@@ -48,5 +48,14 @@ t('step: 一巡する', () => {
     assert.equal(step(0, -1, 3), 2);
     assert.equal(step(2, 4, 3), 0);
     assert.equal(step(0, 1, 0), 0);
+});
+t('allStageWindows: すべての段の窓と、その段', () => {
+    assert.deepEqual(allStageWindows(tree).map(x => [x.id, x.key]), [[4, 's3'], [1, 's2'], [2, 's2'], [5, 's2'], [3, 's1'], [7, 's0'], [8, 's0']]);
+    assert.deepEqual(allStageWindows(null), []);
+});
+t('stagePath: 根から、その段を含む親の段をたどる', () => {
+    assert.deepEqual(stagePath(tree, 's2').map(x => x.stage.key), ['s1', 's2']);
+    assert.deepEqual(stagePath(tree, 's0').map(x => x.stage.key), ['s0']);
+    assert.deepEqual(stagePath(tree, 'nope'), []);
 });
 console.log(`${n} 件 ok`);

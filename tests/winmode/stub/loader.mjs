@@ -7,10 +7,10 @@ export async function load(url, ctx, next) {
   if (url.startsWith('stub:')) {
     const src = `
 const mk = () => new Proxy(function(){}, {get:(t,k)=> k==='__esModule'?false : (k in t ? t[k] : mk()), construct:()=>mk(), apply:()=>mk()});
-class Actor { constructor(o={}) { Object.assign(this, o); this.visible = o.visible ?? true; this.children=[]; this.handlers={}; }
+class Actor { constructor(o={}) { Object.assign(this, o); this.visible = o.visible ?? true; this.children=[]; this.handlers={}; this.clutter_text = {set_ellipsize(){}}; }
   connect(n,f){ this.handlers[n]=f; } add_child(c){ this.children.push(c); } destroy(){ this.destroyed=true; }
   get_preferred_width(){ return [0,40]; } get_preferred_height(){ return [0,50]; } set_position(x,y){ this.x=x; this.y=y; }
-  set_size(){} show(){} hide(){} set_pivot_point(){} set_scale(){} destroy_all_children(){ this.children=[]; } }
+  set_size(){} set_width(){} show(){} hide(){} set_pivot_point(){} set_scale(){} destroy_all_children(){ this.children=[]; } }
 export const Label = Actor, Widget = Actor;
 export class Extension {}
 export const BUTTON_PRIMARY = 1;

@@ -9,6 +9,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
+import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
@@ -20,8 +21,8 @@ import {Picker} from './picker.js';
 import {runBareKeyShortcut} from './barekeys.js';
 import * as Background from 'resource:///org/gnome/shell/ui/background.js';
 import {ensureApps, nativeFlow, quote, routeNative} from './flows.js';
-import {assignHints, monitorInDirection, pickInDirection, stageLayout} from './positions.js';
-import {childNodes, pathTo, raiseList, stageTiles, stageTitle, step} from './stages.js';
+import {assignHints, gridLayout, monitorInDirection, pickInDirection, stageLayout} from './positions.js';
+import {allStageWindows, childNodes, pathTo, raiseList, stagePath, stageTiles, stageTitle, step} from './stages.js';
 
 const SHRINK = 0.95;       // 窓を縮める割合（左上を基準に縮める）
 const LAYER_SCALE = 0.92;  // 画面全体を縮める割合（基準のモニタの中心に向けて。窓や影が、隣のモニタへはみ出さないように）
@@ -29,6 +30,8 @@ const CHECK_SECONDS = 2;   // 窓の並びが変わっていないか確かめ�
 const HINT = 'hjkl 移る  f 札で選ぶ  Tab 直前  3G 番号  dj 閉じる  m 最小化  M 最大化  t 配置  o 重ねる  / 検索  HL 送る  [ ] 層  Space モニタ  u 戻す  C-r やり直し  : コマンド  ? 一覧  Esc 戻る';
 const ICON = 28;           // 重なり（スタック）の窓を示すアプリのアイコンの大きさ（px）
 const SHELF_H = 150;       // 段の外の窓（棚）を並べる、画面の下の帯の高さ（px）
+const LABEL_H = 26;        // f の格子で、窓の複製の上に出す名前の札の高さ
+const GRID_MARGIN = {left: 40, right: 40, top: 60, bottom: 90};   // f の格子を並べるとき、モニタの端に残す余白
 const DIRECTIONS = ['left', 'right', 'up', 'down'];
 // 窓の複製を 2 回クリックしたとみなす間隔（ミリ秒）。デスクトップの設定があればそれを使う
 const doubleClickMs = () => { try { return Clutter.Settings.get_default().double_click_time || 400; } catch (_e) { return 400; } };
@@ -503,7 +506,7 @@ export default class WinMode extends Extension {
             break;
         }
         case 'hint':          // f: 札の窓へ移ってモードを抜ける。F（hint stay）: 選んでモードに残る
-            this._startHints(it => { this._goToWindow(it.id); if (action.args[0] !== 'stay' && this._root) this._leave(); });
+            this._startHints((it, only) => { this._pickWindow(it.id, only); if (action.args[0] !== 'stay' && this._root) this._leave(); });
             break;
         case 'exit': this._leave(); break;
         case 'cancel': { const o = this._origin; this._leave(); if (o) o.activate(global.get_current_time()); break; }
@@ -543,31 +546,72 @@ export default class WinMode extends Extension {
         this._refreshSoon(1200);
     }
 
-    // ---- 札（f）: 窓ごとに 1 文字の札を出し、その文字で窓を選ぶ（§15） ----
-    // 札の文字は、窓の画面上の位置に近いキーボード上のキー（positions.js の assignHints）。重なりの中の窓にも、それぞれ札が付く。
+    // ---- 札（f）: 奥の窓（下の段・重なりの奥・棚）も含めた全部の窓を格子に並べて札を付け、その文字で窓を選ぶ ----
+    // 札の文字は、格子の中の位置に近いキーボード上のキー（positions.js の assignHints）。Shift 付きで打つと、onPick の 2 つ目が真になる。
+
+    // 格子に並べる窓: 最上段のタイル（番号順。重なりは手前から）→ 下の段（段の木の順）→ 棚。[{id, key}]（key はその窓のいる段。棚は null）
+    _gridItems() {
+        const seen = new Set(), out = [];
+        const add = (id, key) => { if (!seen.has(id) && this._actors && this._actors.has(id)) { seen.add(id); out.push({id, key}); } };
+        const stageOf = new Map(allStageWindows(this._data && this._data.stages).map(x => [x.id, x.key]));
+        const drawn = (this._tiles || []);
+        for (const t of drawn.filter(t => !t.shelf)) for (const id of [t.top, ...t.layers].filter(x => x !== null)) add(id, stageOf.get(id) ?? null);
+        for (const x of allStageWindows(this._data && this._data.stages)) add(x.id, x.key);
+        for (const t of drawn.filter(t => t.shelf)) for (const id of [t.top, ...t.layers]) add(id, null);
+        return out;
+    }
 
     _startHints(onPick) {
         this._endHints();
-        const items = [];
-        (this._tiles || []).forEach((tile, ti) => {
-            for (const id of tile.layers) {
-                const th = tile.thumbs.get(id);
-                if (th) items.push({ti, id, th});
-            }
-        });
+        const items = this._gridItems();
         if (!items.length) { this._notify('札を付ける窓がありません'); return; }
         const m = this._mon;
+        const area = {x: m.x + GRID_MARGIN.left, y: m.y + GRID_MARGIN.top, w: m.width - GRID_MARGIN.left - GRID_MARGIN.right, h: m.height - GRID_MARGIN.top - GRID_MARGIN.bottom};
+        const frs = items.map(it => this._actors.get(it.id).meta_window.get_frame_rect());
+        const cells = gridLayout(frs.map(f => [f.width, f.height]), area, {labelH: LABEL_H});
+        const grid = new St.Widget({x: 0, y: 0});
+        grid.add_child(new St.Widget({style_class: 'winmode-grid', x: m.x, y: m.y, width: m.width, height: m.height}));
+        this._layer.add_child(grid);
+        items.forEach((it, k) => {
+            const a = this._actors.get(it.id), mw = a.meta_window;
+            it.th = cells[k];
+            this._clone(a, frs[k], it.th, grid);
+            const name = (mw.get_wm_class() || '').split('.').pop();
+            const label = new St.Label({style_class: 'winmode-wlabel', text: `${name}  ${mw.get_title() || ''}`});
+            label.clutter_text.set_ellipsize(Pango.EllipsizeMode.END);
+            label.set_position(it.th.x, it.th.y - LABEL_H + 2);
+            label.set_width(Math.max(60, it.th.w));
+            grid.add_child(label);
+        });
         const labels = assignHints(items.map(({th}) => [(th.x + th.w / 2 - m.x) / m.width, (th.y + th.h / 2 - m.y) / m.height]));
         items.forEach((it, k) => {
             it.label = labels[k];
             const a = it.actor = new St.Label({style_class: 'winmode-hintkey', text: it.label.toUpperCase(), reactive: true});
             a.connect('button-release-event', (_a, ev) => this._onThumbClick(it.id, ev));
-            this._layer.add_child(a);
+            grid.add_child(a);
             const [, w] = a.get_preferred_width(-1), [, h] = a.get_preferred_height(-1);
             a.set_position(Math.round(it.th.x + (it.th.w - w) / 2), Math.round(it.th.y + (it.th.h - h) / 2));
         });
-        this._hints = {items, typed: '', onPick};
+        this._hints = {items, typed: '', shift: false, onPick, grid};
         this._showHintState();
+    }
+
+    // f の札で選んだ窓へ。ふつうは、その窓のいる段ごと前に出す（下の段の窓なら、その段に切り替える）。
+    // only（Shift 付き）なら、その窓だけを前に出し、最上段はそのまま。出した窓は、次に段を切り替えるまで浮いている扱いで、棚に描く。
+    _pickWindow(id, only) {
+        const drawn = (this._tiles || []).some(t => t.layers.includes(id));
+        if (drawn) { this._goToWindow(id); return; }
+        if (only) {
+            (this._floating ??= new Set()).add(id);
+            const a = this._actors && this._actors.get(id);
+            if (a) a.meta_window.activate(global.get_current_time());
+            this._draw({...this._data, focus: id});
+            return;
+        }
+        const it = allStageWindows(this._data && this._data.stages).find(x => x.id === id);
+        const path = it ? stagePath(this._data.stages, it.key) : [];
+        if (!path.length) { this._goToWindow(id); return; }
+        this._switchStage(path[path.length - 1].stage, id);
     }
 
     _showHintState() {
@@ -587,7 +631,8 @@ export default class WinMode extends Extension {
     _endHints() {
         const h = this._hints;
         this._hints = null;
-        if (h) for (const it of h.items) it.actor.destroy();
+        if (h && h.grid) h.grid.destroy();
+        else if (h) for (const it of h.items) it.actor.destroy();
         if (this._pendingLabel) { this._pendingLabel.text = ''; this._pendingLabel.visible = false; }
     }
 
@@ -597,12 +642,13 @@ export default class WinMode extends Extension {
         if (name === 'Escape') { this._endHints(); return; }
         if (name === 'BackSpace') { h.typed = h.typed.slice(0, -1); this._showHintState(); return; }
         if (name.length !== 1) return;
+        if (name !== name.toLowerCase()) h.shift = true;        // Shift 付き（大文字）で打った: 窓だけを前に出す
         const typed = h.typed + name.toLowerCase();
         const match = h.items.filter(it => it.label.startsWith(typed));
         if (!match.length) { this._notify(`札 ${typed.toUpperCase()} はありません`); return; }
         if (match.length === 1 && match[0].label === typed) {
             this._endHints();
-            h.onPick(match[0]);
+            h.onPick(match[0], h.shift);
             return;
         }
         h.typed = typed;
@@ -915,18 +961,26 @@ export default class WinMode extends Extension {
     }
 
     // 段の切り替え: その段の各タイルの手前の窓（子の範囲はその最上段）を前面に出す。窓の位置は変えない。
-    // 前に出した窓のうち、今選んでいる位置にある窓を前面の窓にする。記録（段の並び順）は補助プロセスに知らせ、描き直す。
-    async _switchStage(stage) {
+    // 段が、表に出ていない範囲（親の範囲の下の段）の中にあれば、たどる親の段から順に前に出す（記録の切り替えと同じ）。
+    // focusId があればその窓を、なければ前に出した窓のうち今選んでいる位置にある窓を、前面の窓にする。
+    // 浮いている窓（Shift 付きの札で出した窓）は、ここで浮いている扱いをやめる。記録（段の並び順）は補助プロセスに知らせ、描き直す。
+    async _switchStage(stage, focusId = null) {
         const token = this._token;
         const z = new Map([...global.get_window_actors()].map((a, k) => [a.meta_window.get_id(), k]));
         const actors = this._actorById();
-        const wins = raiseList(stage, z).map(id => actors.get(id)).filter(Boolean).map(a => a.meta_window);
+        const chain = stagePath(this._data && this._data.stages, stage.key).map(x => x.stage);
+        const ids = [...(chain.length ? chain : [stage])].flatMap(st => raiseList(st, z));
+        const wins = ids.map(id => actors.get(id)).filter(Boolean).map(a => a.meta_window);
         if (!wins.length) { this._notify('その段には、窓がありません'); return; }
+        this._floating = new Set();
         for (const w of wins) w.raise();
         const sel = this._tiles && this._tiles[this._sel];
         const cx = sel ? sel.real[0] + sel.real[2] / 2 : 0, cy = sel ? sel.real[1] + sel.real[3] / 2 : 0;
-        const at = wins.find(w => { const r = w.get_frame_rect(); return cx >= r.x && cx < r.x + r.width && cy >= r.y && cy < r.y + r.height; });
-        (at || wins[wins.length - 1]).activate(global.get_current_time());
+        const own = raiseList(stage, z).map(id => actors.get(id)).filter(Boolean).map(a => a.meta_window);
+        const at = (focusId !== null && wins.find(w => w.get_id() === focusId)) ||
+            own.find(w => { const r = w.get_frame_rect(); return cx >= r.x && cx < r.x + r.width && cy >= r.y && cy < r.y + r.height; });
+        const focusWin = at || (focusId !== null && actors.get(focusId) && actors.get(focusId).meta_window) || own[own.length - 1] || wins[wins.length - 1];
+        focusWin.activate(global.get_current_time());
         try { await this._helper.request({op: 'stage', key: stage.key}); } catch (e) { this._notify(e.message.split('\n')[0]); }
         if (this._token === token && this._root) await this._refreshNow();
     }
@@ -1092,7 +1146,7 @@ export default class WinMode extends Extension {
     }
 
     // 窓の複製を、枠 fr（窓の外枠）が th（x, y, w, h, s=倍率）に収まるように置く。actor の位置（影を含む）を基準に、縮める。
-    _clone(actor, fr, th) {
+    _clone(actor, fr, th, parent = this._layer) {
         const c = new Clutter.Clone({source: actor, reactive: true});           // クリックで選べるように（_onThumbClick）
         const id = actor.meta_window.get_id();
         c.connect('button-release-event', (_a, ev) => this._onThumbClick(id, ev));
@@ -1100,7 +1154,7 @@ export default class WinMode extends Extension {
         c.set_position(th.x + th.s * (actor.x - fr.x), th.y + th.s * (actor.y - fr.y));
         c.set_size(actor.width, actor.height);
         c.set_scale(th.s, th.s);
-        this._layer.add_child(c);
+        parent.add_child(c);
         return c;
     }
 
@@ -1163,6 +1217,18 @@ export default class WinMode extends Extension {
         // 段の最上段のタイル（空のタイルも描く）と、段の外の窓（棚。窓がいなくなったものは描かない）
         const tiles = data.tiles.map(t => prep(t, false));
         const shelf = (data.extras || []).map(t => prep(t, true)).filter(t => t.top !== null);
+        // Shift 付きの札で出した、下の段の窓（次に段を切り替えるまで浮いている扱い）も、棚の続きに描く
+        const shown = new Set([...tiles, ...shelf].flatMap(t => t.layers));
+        const low = new Set(allStageWindows(data.stages).map(x => x.id));
+        const m0 = this._mon;
+        for (const id of this._floating || []) {
+            const a = this._actors.get(id);
+            if (!a || shown.has(id) || !low.has(id)) continue;
+            const f = a.meta_window.get_frame_rect(), cx = f.x + f.width / 2, cy = f.y + f.height / 2;
+            if (cx < m0.x || cx >= m0.x + m0.width || cy < m0.y || cy >= m0.y + m0.height) continue;
+            const index = tiles.length + shelf.length + 1;
+            shelf.push(prep({index, rect: [f.x, f.y, f.width, f.height], layers: [id], top: id, float: true}, true));
+        }
         this._tiles = [...tiles, ...shelf];
         this._previewBox = null;
         const lay = stageLayout(tiles.map(t => t.real), shelf.map(t => t.real), this._mon, {shelfH: SHELF_H});
@@ -1191,7 +1257,7 @@ export default class WinMode extends Extension {
                 if (tile.layers.length > 1) this._stackIcons(tile, th);
             }
             // 番号（位置）。棚と、画面の上の端にあるタイルは、枠の内側に出す
-            const num = new St.Label({style_class: 'winmode-badge' + (tile.shelf ? ' winmode-badge-shelf' : ''), text: `${tile.index}`});
+            const num = new St.Label({style_class: 'winmode-badge' + (tile.shelf ? ' winmode-badge-shelf' : '') + (tile.float ? ' winmode-badge-float' : ''), text: `${tile.index}`});
             const inside = tile.shelf || cell.y - this._mon.y < 44;
             num.set_position(inside ? cell.x + 8 : cell.x, inside ? cell.y + 6 : cell.y - 34);
             this._layer.add_child(num);

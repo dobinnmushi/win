@@ -55,3 +55,34 @@ export function stageTitle(stage) {
 export function step(i, count, n) {
     return n ? (((i + count) % n) + n) % n : 0;
 }
+
+// 木のすべての段の、すべてのタイルにいる窓（段の木の順: 節ごとに段の列の順、子の節はそのマスの段の中で）。[{id, key}]
+export function allStageWindows(tree) {
+    const out = [];
+    const walk = node => {
+        for (const st of node.stages) {
+            for (const c of st.cells) {
+                if (c.node) walk(c.node);
+                else for (const id of c.wins) out.push({id, key: st.key});
+            }
+        }
+    };
+    if (tree) walk(tree);
+    return out;
+}
+
+// 段 key までの道: 根から順の [{node, stage}]（その段を含む、たどる親の段も入る）。見つからなければ空の配列。
+export function stagePath(tree, key) {
+    const walk = node => {
+        for (const st of node.stages) {
+            if (st.key === key) return [{node, stage: st}];
+            for (const c of st.cells) {
+                if (!c.node) continue;
+                const r = walk(c.node);
+                if (r) return [{node, stage: st}, ...r];
+            }
+        }
+        return null;
+    };
+    return (tree && walk(tree)) || [];
+}

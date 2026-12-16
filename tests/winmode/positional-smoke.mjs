@@ -36,7 +36,9 @@ function fresh() {
      thumbs: new Map([[2, {x: 970, y: 30, w: 440, h: 500}], [3, {x: 1450, y: 30, w: 440, h: 500}]])},
   ];
   w._sel = 0;
-  w._actors = new Map([1, 2, 3].map(id => [id, {meta_window: {delete: () => log.push(['close', id]), get_id: () => id}}]));
+  w._actors = new Map([1, 2, 3].map(id => [id, {x: 0, y: 0, width: 960, height: 1080,
+    meta_window: {delete: () => log.push(['close', id]), get_id: () => id, get_frame_rect: () => ({x: 0, y: 0, width: 960, height: 1080}),
+                  get_wm_class: () => `app${id}`, get_title: () => ''}}]));
   w._goToWindow = id => log.push(['go', id]);
   w._select = i => { w._sel = i; log.push(['select', i]); };
   w._leave = () => { log.push(['leave']); w._root = null; };
@@ -48,11 +50,11 @@ const keys = (w, ks) => ks.forEach(k => (w._hints ? w._hintKey(k) : w._feed(k)))
 
 { const {w, log} = fresh();
   keys(w, ['f']);
-  assert.ok(w._hints, '札が出る'); assert.equal(w._hints.items.length, 3, '重なりの窓にも札');
+  assert.ok(w._hints, '札が出る'); assert.equal(w._hints.items.length, 3, '重なりの奥の窓にも札（格子に全部の窓）');
   assert.ok(w._pendingLabel.visible && w._pendingLabel.text.startsWith('札'), '札の案内が残る');
   const lab = Object.fromEntries(w._hints.items.map(it => [it.id, it.label]));
   console.log('札', lab);
-  keys(w, [lab[3].toUpperCase()]);           // 大文字でも当たる
+  keys(w, [lab[3].toUpperCase()]);           // 大文字（Shift 付き）でも当たる。見えている窓なら、ふつうと同じ
   assert.deepEqual(log, [['go', 3], ['leave']]); assert.equal(w._hints, null);
   console.log('ok f → 札で移って抜ける'); }
 

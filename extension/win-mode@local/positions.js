@@ -3,6 +3,7 @@
 //   - pickInDirection: hjkl の移動先（その向きにある窓のうち、縦横の範囲が重なる窓を優先。同点は最近使った窓）
 //   - monitorInDirection: その向きの隣のモニタ（hjkl で端を越えたとき）
 //   - assignHints: 札の文字（f）。窓の画面上の位置に、キーボード上の位置が近いキーを割り当てる
+//   - gridLayout: f の格子（全部の窓を、いちばん大きく見える列の数で並べる）
 //   - stageLayout: 段の最上段のタイルと、段の外の窓（棚）の置き場所（最上段は位置のまま。棚は画面の下に小さく一列）
 
 const center = r => [r[0] + r[2] / 2, r[1] + r[3] / 2];
@@ -138,4 +139,24 @@ export function stageLayout(tiles, shelf, mon, {shelfH = 150, pad = 12, gap = 16
         return c;
     });
     return {k, map, tiles: cells, shelf: out};
+}
+
+// f の格子: 大きさ sizes（[幅, 高さ]）の窓を、area（{x, y, w, h}）に、いちばん大きく見える列の数で並べる（各窓の上に名前の札の高さ labelH を空ける）。
+// 返り値は、各窓の置き場所 {x, y, w, h, s}（s は縮める倍率。1 より大きくはしない）。
+export function gridLayout(sizes, area, {gap = 16, labelH = 26} = {}) {
+    const n = sizes.length;
+    if (!n) return [];
+    let best = null;
+    for (let c = 1; c <= n; c++) {
+        const rows = Math.ceil(n / c);
+        const sw = (area.w - gap * (c - 1)) / c, sh = (area.h - gap * (rows - 1)) / rows;
+        const s = Math.min(...sizes.map(([w, h]) => Math.min(sw / Math.max(1, w), (sh - labelH) / Math.max(1, h), 1)));
+        if (!best || s > best.s) best = {c, rows, sw, sh, s};
+    }
+    return sizes.map(([w, h], k) => {
+        const col = k % best.c, row = Math.floor(k / best.c);
+        const s = Math.min(best.sw / Math.max(1, w), (best.sh - labelH) / Math.max(1, h), 1);
+        const cw = w * s, ch = h * s;
+        return {x: area.x + col * (best.sw + gap) + (best.sw - cw) / 2, y: area.y + row * (best.sh + gap) + labelH + (best.sh - labelH - ch) / 2, w: cw, h: ch, s};
+    });
 }

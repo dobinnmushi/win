@@ -1,6 +1,6 @@
 // positions.js（位置にもとづく計算）の単体試験。node tests/winmode/positions.test.mjs
 import assert from 'node:assert/strict';
-import {assignHints, monitorInDirection, pickInDirection, stageLayout} from '../../extension/win-mode@local/positions.js';
+import {assignHints, monitorInDirection, pickInDirection, stageLayout, gridLayout} from '../../extension/win-mode@local/positions.js';
 
 let n = 0;
 const t = (name, f) => { f(); n++; console.log('ok', name); };
@@ -112,5 +112,15 @@ t('段: 棚の窓が多くて入らなければ、全体を縮めて一列に収
     const {shelf} = stageLayout([[0, 0, 1920, 1080]], many, mon);
     assert.ok(shelf[0].x >= 0 && shelf[11].x + shelf[11].w <= 1920 + 1e-6);
     assert.ok(shelf.every((c, i) => i === 0 || c.x >= shelf[i - 1].x + shelf[i - 1].w));
+});
+t('格子: 全部の窓が重ならず領域に収まり、名前の札の高さを空ける', () => {
+    const sizes = [[1920, 1080], [960, 1080], [960, 1080], [800, 600], [1920, 1080]];
+    const a = {x: 40, y: 60, w: 1840, h: 930};
+    const cells = gridLayout(sizes, a, {labelH: 26});
+    assert.equal(cells.length, 5);
+    for (const c of cells) assert.ok(c.x >= a.x - 1e-6 && c.y >= a.y + 26 - 1e-6 && c.x + c.w <= a.x + a.w + 1e-6 && c.y + c.h <= a.y + a.h + 1e-6);
+    assert.ok(cells.every((p, i) => cells.every((q, j) => j <= i || Math.min(p.x + p.w, q.x + q.w) <= Math.max(p.x, q.x) + 1e-6 || Math.min(p.y + p.h, q.y + q.h) <= Math.max(p.y, q.y) + 1e-6)));
+    assert.ok(cells.every(c => Math.abs(c.w / c.s - sizes[cells.indexOf(c)][0]) < 1e-6), '縦横同じ倍率');
+    assert.deepEqual(gridLayout([], a), []);
 });
 console.log(`${n} 件 ok`);
