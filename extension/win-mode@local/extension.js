@@ -22,12 +22,13 @@ import {runBareKeyShortcut} from './barekeys.js';
 import * as Background from 'resource:///org/gnome/shell/ui/background.js';
 import {ensureApps, nativeFlow, quote, routeNative} from './flows.js';
 import {assignHints, gridLayout, monitorInDirection, pickInDirection, stageLayout} from './positions.js';
-import {allStageWindows, ancestors, inside as rectInside, isShown, nodeStage, nodeTitle, raiseList, relatives, siblings, stageAt, stagePath, stageTiles, stageTree, step} from './stages.js';
+import {allStageWindows, ancestors, thumbLayout, inside as rectInside, isShown, nodeStage, nodeTitle, raiseList, relatives, siblings, stageAt, stagePath, stageTiles, stageTree, step} from './stages.js';
 
 const SHRINK = 0.95;       // 窓を縮める割合（左上を基準に縮める）
 const LAYER_SCALE = 0.92;  // 画面全体を縮める割合（基準のモニタの中心に向けて。窓や影が、隣のモニタへはみ出さないように）
 const CHECK_SECONDS = 2;   // 窓の並びが変わっていないか確かめる間隔（変わっていれば、前もって取り直す）
 const HINT = 'hjkl 移る  f 札で選ぶ  Tab 直前  3G 番号  dj 閉じる  m 最小化  M 最大化  t 配置  o 重ねる  / 検索  HL 送る  [ ] 層  Space モニタ  u 戻す  C-r やり直し  : コマンド  ? 一覧  Esc 戻る';
+const THUMB = 120;          // 段の一覧の縮図の幅（px。高さはモニタの縦横比）
 const ICON = 28;           // 重なり（スタック）の窓を示すアプリのアイコンの大きさ（px）
 const SHELF_H = 150;       // 段の外の窓（棚）を並べる、画面の下の帯の高さ（px）
 const LABEL_H = 26;        // f の格子で、窓の複製の上に出す名前の札の高さ
@@ -934,14 +935,37 @@ export default class WinMode extends Extension {
         this._showStagePick();
     }
 
-    // 段の木の節の 1 項目: 印（▶ か番号）・その段のタイルのアイコン（範囲の節は、その最上段のもの）・短い名前
+    // 段の木の節の 1 項目: 印（▶ か番号）・その段の縮図（範囲の節は、その最上段のもの）・短い名前
     _nodeItem(n, mark, active, z, note = '') {
         const item = new St.BoxLayout({style_class: 'winmode-stagerow' + (active ? ' active' : '')});
-        item.add_child(new St.Label({style_class: 'winmode-stagerow-mark', text: mark}));
-        const st = nodeStage(n);
-        for (const t of st ? stageTiles(st) : []) item.add_child(this._tileIcon(t, z));
-        item.add_child(new St.Label({style_class: 'winmode-stagerow-title', text: nodeTitle(n) + note}));
+        item.add_child(new St.Label({style_class: 'winmode-stagerow-mark', text: mark, y_align: Clutter.ActorAlign.CENTER}));
+        item.add_child(this._stageThumb(n, z));
+        item.add_child(new St.Label({style_class: 'winmode-stagerow-title', text: nodeTitle(n) + note, y_align: Clutter.ActorAlign.CENTER}));
         return item;
+    }
+
+    // 節の縮図: モニタ全体を小さく描き、節の範囲を青い枠で、その段のタイルを並びのとおりに描いて、各タイルに手前の窓のアイコンを置く
+    // （空のタイルは点線の枠だけ。小さすぎるタイルはアイコンを省く）。範囲の外は暗いまま。範囲の枠はタイルの上に重ねる。
+    _stageThumb(n, z) {
+        const st = nodeStage(n);
+        const L = thumbLayout(st ? stageTiles(st) : [], n.rect, this._mon, THUMB);
+        const box = new St.Widget({style_class: 'winmode-thumb', width: L.width, height: L.height});
+        for (const t of L.tiles) {
+            const [x, y, w, h] = t.thumb;
+            const live = t.wins.some(id => this._actors.has(id));
+            const cell = new St.Widget({style_class: 'winmode-thumb-tile' + (live ? '' : ' empty'),
+                x: x + 1, y: y + 1, width: Math.max(1, w - 2), height: Math.max(1, h - 2)});
+            const size = Math.min(ICON, w - 6, h - 6);
+            if (live && size >= 12) {
+                const icon = this._tileIcon(t, z, size);
+                icon.set_position(Math.round((w - 2 - size) / 2), Math.round((h - 2 - size) / 2));
+                cell.add_child(icon);
+            }
+            box.add_child(cell);
+        }
+        const [rx, ry, rw, rh] = L.range;                   // 範囲の枠は、タイルの上に重ねる
+        box.add_child(new St.Widget({style_class: 'winmode-thumb-range', x: rx, y: ry, width: rw, height: rh}));
+        return box;
     }
 
     // 出しきれなかった側の次の節を、薄く半分だけ見切れさせた項目（続きがあることを示す）。
@@ -975,7 +999,7 @@ export default class WinMode extends Extension {
         const box = p.listActor = new St.BoxLayout({style_class: 'winmode-stagelist', vertical: true});
         const m = this._mon;
         if (p.list) {
-            const room = Math.max(1, Math.floor((m.height - 200) / (ICON + 14)) - 2);
+            const room = Math.max(1, Math.floor((m.height - 200) / (Math.round(THUMB * m.height / m.width) + 22)) - 2);
             let anc = ancestors(p.cur);
             if (anc.length > room) { box.add_child(this._nodeRow([this._peekItem(anc[anc.length - room - 1], z, 'up')])); anc = anc.slice(-room); }
             for (const a of anc) box.add_child(this._nodeRow([this._nodeItem(a, ' ', false, z)]));
@@ -990,12 +1014,12 @@ export default class WinMode extends Extension {
     }
 
     // 段の一覧の 1 タイル: 手前の窓のアプリのアイコン（空のタイルは空の四角）
-    _tileIcon(t, z) {
+    _tileIcon(t, z, size = ICON) {
         const ids = t.wins.filter(id => this._actors.has(id));
-        if (!ids.length) return new St.Widget({style_class: 'winmode-stagerow-empty', width: ICON, height: ICON});
+        if (!ids.length) return new St.Widget({style_class: 'winmode-stagerow-empty', width: size, height: size});
         const id = ids.reduce((a, b) => ((z.get(b) ?? -1) > (z.get(a) ?? -1) ? b : a));
         const app = Shell.WindowTracker.get_default().get_window_app(this._actors.get(id).meta_window);
-        return app ? app.create_icon_texture(ICON) : new St.Icon({icon_name: 'application-x-executable', icon_size: ICON});
+        return app ? app.create_icon_texture(size) : new St.Icon({icon_name: 'application-x-executable', icon_size: size});
     }
 
     _clearStagePick() {

@@ -1,6 +1,6 @@
 // extension/win-mode@local/stages.js（段の木をたどる計算）の試験。使い方: node tests/winmode/stages.test.mjs
 import assert from 'node:assert/strict';
-import {allStageWindows, ancestors, childNodes, findStageNode, inside, isShown, nodeStage, nodeTitle, pathTo, raiseList, relatives, siblings, stageAt, stagePath, stageTiles, stageTitle, stageTree, step} from '../../extension/win-mode@local/stages.js';
+import {allStageWindows, ancestors, thumbLayout, childNodes, findStageNode, inside, isShown, nodeStage, nodeTitle, pathTo, raiseList, relatives, siblings, stageAt, stagePath, stageTiles, stageTitle, stageTree, step} from '../../extension/win-mode@local/stages.js';
 
 let n = 0;
 const t = (name, f) => { f(); n++; console.log(`ok ${name}`); };
@@ -131,5 +131,15 @@ t('relatives: 出しきれなかった側の次の節（more）', () => {
     assert.equal(key(p1.more.parents), 's1', '親を出しきれなければ、その次の親');
     const sib = relatives(s2, {max: 0});
     assert.equal(key(sib.more.siblings), 's3');
+});
+t('thumbLayout: モニタ全体を縮めた座標（左上が原点）。範囲とタイルも同じ縮尺', () => {
+    const mon = {x: 1920, y: 0, width: 1920, height: 1080};
+    const L = thumbLayout([{rect: [1920, 0, 960, 1080], wins: [1]}, {rect: [2880, 0, 960, 540], wins: []}], [1920, 0, 1920, 1080], mon, 120);
+    assert.equal(L.width, 120); assert.equal(L.height, 68);
+    assert.deepEqual(L.range, [0, 0, 120, 68]);
+    assert.deepEqual(L.tiles.map(t => t.thumb), [[0, 0, 60, 68], [60, 0, 60, 34]]);
+    assert.deepEqual(L.tiles.map(t => t.wins), [[1], []]);
+    const tiny = thumbLayout([{rect: [1920, 0, 2, 2], wins: []}], [1920, 0, 2, 2], mon, 120);
+    assert.deepEqual(tiny.tiles[0].thumb, [0, 0, 1, 1], '小さすぎても 1 px');
 });
 console.log(`${n} 件 ok`);

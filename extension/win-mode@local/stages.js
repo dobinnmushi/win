@@ -39,6 +39,18 @@ export function stageTiles(stage) {
     return out;
 }
 
+// 段の一覧に添える縮図の配置。モニタ mon（{x, y, width, height}）全体を幅 width に縮め、範囲 range（[x, y, w, h]）と、
+// 段のタイル tiles（stageTiles の形）を縮めた矩形にする（縮図の左上が原点）。幅・高さは 1 px 以上。
+export function thumbLayout(tiles, range, mon, width) {
+    const s = width / mon.width;
+    const map = r => {
+        const x0 = Math.round((r[0] - mon.x) * s), y0 = Math.round((r[1] - mon.y) * s);
+        const x1 = Math.round((r[0] + r[2] - mon.x) * s), y1 = Math.round((r[1] + r[3] - mon.y) * s);
+        return [x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0)];
+    };
+    return {width, height: Math.max(1, Math.round(mon.height * s)), range: map(range), tiles: tiles.map(t => ({...t, thumb: map(t.rect)}))};
+}
+
 // 段を切り替えるときに前面に出す窓（各タイルの手前の窓。重なりなら、いまの重なり順 z で手前のもの）。空のタイルは飛ばす。
 // z は窓 ID → 重なり順（大きいほど手前）。知らない窓は奥とみなす。
 export function raiseList(stage, z) {
