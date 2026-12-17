@@ -415,10 +415,21 @@ def stage_stacks(wc, screen=None, floating=()):
         g.update(index=k, top=max(g["layers"], key=lambda w: z[w["id"]])["id"], shelf=True)
     res.shelf = shelf
 
-    def tree(node):
-        return {"rect": absr(node["rect"]), "stages": [{"key": st["key"], "expr": st["expr"], "wins": st["wins"],
-                                                        "cells": [{"node": tree(c["node"])} if "node" in c else {"tile": absr(c["tile"]), "wins": c["wins"]}
-                                                                  for c in st["cells"]]} for st in node["stages"]]}
+    def name(st):                                              # 式の分からない段（仮想の段など）は、同じ形の名前つきの型の名前
+        if st["expr"]:
+            return st["expr"]
+        items = [(k, *c["tile"], k) for k, c in enumerate(st["cells"])]
+        hit = _match_named(items, cfg["layouts"], SET_TOL)
+        if hit:
+            return hit[0]
+        dropped = []
+        t = _build_tree(items, (0.0, 0.0, 1.0, 1.0), SET_TOL, dropped)
+        return None if dropped else _tree_expr(t)
+
+    def tree(t):
+        return {"rect": absr(t["rect"]), "front": t["front"],
+                "stages": [{"key": st["key"], "expr": name(st), "virtual": st["virtual"], "parent": st["parent"], "wins": st["wins"],
+                            "cells": [{"tile": absr(c["tile"]), "wins": c["wins"]} for c in st["cells"]]} for st in t["stages"]]}
     res.stages = tree(view["tree"]) if view["tree"] else None
     return res
 

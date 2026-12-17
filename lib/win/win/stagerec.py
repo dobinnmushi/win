@@ -32,7 +32,7 @@ def _parse(raw):
         st = json.loads(raw) if raw else None
     except ValueError:
         st = None
-    return st if isinstance(st, dict) and st.get("version") == 1 else None
+    return st if isinstance(st, dict) and st.get("version") == 2 else None        # 形の違う古い記録（version 1）は捨てて、今の配置から読み直す
 
 
 def get():

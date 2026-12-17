@@ -22,7 +22,7 @@ import {runBareKeyShortcut} from './barekeys.js';
 import * as Background from 'resource:///org/gnome/shell/ui/background.js';
 import {ensureApps, nativeFlow, quote, routeNative} from './flows.js';
 import {assignHints, gridLayout, monitorInDirection, pickInDirection, stageLayout} from './positions.js';
-import {allStageWindows, ancestors, thumbLayout, inside as rectInside, isShown, nodeStage, nodeTitle, raiseList, relatives, siblings, stageAt, stagePath, stageTiles, stageTree, step} from './stages.js';
+import {allStageWindows, ancestors, findStageNode, thumbLayout, inside as rectInside, isShown, nodeStage, nodeTitle, raiseList, relatives, siblings, stageAt, stagePath, stageTiles, stageTree, step} from './stages.js';
 
 const SHRINK = 0.95;       // 窓を縮める割合（左上を基準に縮める）
 const LAYER_SCALE = 0.92;  // 画面全体を縮める割合（基準のモニタの中心に向けて。窓や影が、隣のモニタへはみ出さないように）
@@ -887,11 +887,12 @@ export default class WinMode extends Extension {
     }
 
     // ---- 段（a 親へ・i 子へ・n N 兄弟の中で・Enter 切り替える・Esc やめる） ----
-    // カーソルは段の木（stages.js の stageTree）の節に乗る。同じ範囲に重ねた段の上には、その範囲を 1 枚で覆う仮想の親（範囲の節）がある。
+    // カーソルは段の木（stages.js の stageTree）の節に乗る。段はどれもモニタ全体を分けた並びで、親は、その段が細分している段
+    // （細分する段が 2 つ以上あれば、後に使ったほう）。どちらの細分でもない 2 つの段の上には、共通の粗い分け方の仮想の親がある。
     // a は一意の親へ移るだけで、一覧は出さない（範囲を青い枠で示し、上に今の節の 1 行を出す）。i・n・N のあいだは、
     // 根からの親を縦に、カーソルの兄弟を横に並べて出す。Enter でカーソルの段に切り替える（窓を前面に出すだけで、動かさない）。
 
-    // 始まりの節: 今選んでいるタイルを含む、表に出ている最小の範囲の最上段
+    // 始まりの節: 前面の段
     _stageStart() {
         const root = stageTree(this._data && this._data.stages);
         if (!root) { this._notify('段の記録がありません'); return null; }
@@ -935,7 +936,7 @@ export default class WinMode extends Extension {
         this._showStagePick();
     }
 
-    // 段の木の節の 1 項目: 印（▶ か番号）・その段の縮図（範囲の節は、その最上段のもの）・短い名前
+    // 段の木の節の 1 項目: 印（▶ か番号）・その段の縮図・短い名前
     _nodeItem(n, mark, active, z, note = '') {
         const item = new St.BoxLayout({style_class: 'winmode-stagerow' + (active ? ' active' : '')});
         item.add_child(new St.Label({style_class: 'winmode-stagerow-mark', text: mark, y_align: Clutter.ActorAlign.CENTER}));
@@ -945,7 +946,7 @@ export default class WinMode extends Extension {
     }
 
     // 節の縮図: モニタ全体を小さく描き、節の範囲を青い枠で、その段のタイルを並びのとおりに描いて、各タイルに手前の窓のアイコンを置く
-    // （空のタイルは点線の枠だけ。小さすぎるタイルはアイコンを省く）。範囲の外は暗いまま。範囲の枠はタイルの上に重ねる。
+    // （空のタイルは点線の枠だけ。小さすぎるタイルはアイコンを省く）。青い枠は、その段が親から変えた範囲（根はモニタ全体）。
     _stageThumb(n, z) {
         const st = nodeStage(n);
         const L = thumbLayout(st ? stageTiles(st) : [], n.rect, this._mon, THUMB);
@@ -1035,7 +1036,7 @@ export default class WinMode extends Extension {
         this._stagePick = null;
     }
 
-    // Enter: カーソルの節の段に切り替える（範囲の節は、その最上段）。もう表に出ていれば、何もしない
+    // Enter: カーソルの節の段に切り替える。もう前面の段なら、何もしない
     _stageDecide() {
         const p = this._stagePick;
         this._endStagePick();
@@ -1043,16 +1044,14 @@ export default class WinMode extends Extension {
         if (st && !isShown(this._data && this._data.stages, st.key)) this._switchStage(st);
     }
 
-    // 段の切り替え: その段の各タイルの手前の窓（子の範囲はその最上段）を前面に出す。窓の位置は変えない。
-    // 段が、表に出ていない範囲（親の範囲の下の段）の中にあれば、たどる親の段から順に前に出す（記録の切り替えと同じ）。
+    // 段の切り替え: その段の各タイルの手前の窓を前面に出す。窓の位置は変えない（段はモニタ全体の並びなので、その段だけで画面がそろう）。
     // focusId があればその窓を、なければ前に出した窓のうち今選んでいる位置にある窓を、前面の窓にする。
     // 浮いている窓（Shift 付きの札で出した窓）は、ここで浮いている扱いをやめる。記録（段の並び順）は補助プロセスに知らせ、描き直す。
     async _switchStage(stage, focusId = null) {
         const token = this._token;
         const z = new Map([...global.get_window_actors()].map((a, k) => [a.meta_window.get_id(), k]));
         const actors = this._actorById();
-        const chain = stagePath(this._data && this._data.stages, stage.key).map(x => x.stage);
-        const ids = [...(chain.length ? chain : [stage])].flatMap(st => raiseList(st, z));
+        const ids = raiseList(stage, z);
         const wins = ids.map(id => actors.get(id)).filter(Boolean).map(a => a.meta_window);
         if (!wins.length) { this._notify('その段には、窓がありません'); return; }
         this._floating = new Set();
@@ -1166,13 +1165,13 @@ export default class WinMode extends Extension {
 
     // ---- 段の一覧のモード（z）: 今の段を中心にした段の木の形を、番号つきで見せる ----
     // 親を上に縦に、中心とその兄弟を横に、子と孫を下に（孫は子の枝ごとに区切って横に）並べる。
-    // 番号を押すとその節が新しい中心になり、Enter で中心の段（範囲の節は、その最上段）に切り替える。Esc（または z）でやめる。
+    // 番号を押すとその節が新しい中心になり、Enter で中心の段に切り替える。Esc（または z）でやめる。
 
     _openStageList() {
         const root = stageTree(this._data && this._data.stages);
         if (!root) { this._notify('段の記録がありません'); return; }
         const t = this._tiles && this._tiles[this._sel];
-        const cur = (t && !t.shelf && stageAt(root, t.tile || t.real)) || (root.kind === 'range' ? root.children[0] : root);
+        const cur = (t && !t.shelf && stageAt(root, t.tile || t.real)) || findStageNode(root, root.front) || root;
         this._stageList = {cur};
         this._showStageList();
     }
