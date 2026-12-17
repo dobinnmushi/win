@@ -203,6 +203,49 @@ def _locate(root, region, tiles, tol):
         region = closure([region] + crossing, tiles, tol)
 
 
+def _compare(root, area, ptiles, tol):
+    """今の見え方（各範囲の最上段）と、置いた組を当てたあとの並びを比べる: (見えているマス, その矩形, 残るタイル, 新しい並び, 違う領域)。"""
+    old_cells = visible_tiles(root)
+    old = [_r(c["tile"]) for c in old_cells]
+    kept = []                                    # 新しい並びのうち、置いた組でないもの: (矩形, 元のマス か None)
+    for c, t in zip(old_cells, old):
+        if outside(t, area, tol):
+            kept.append((t, c))
+        elif not contains(area, t, tol):         # 範囲をまたぐタイル: 範囲の外に残る部分を空のタイルにする
+            kept += [(p, None) for p in subtract(t, area, tol)]
+    new = [t for t, _ in kept] + ptiles
+    return old_cells, old, kept, new, region_between(old, new, tol)
+
+
+def _stage_keys(node):
+    """窓のいる段の key（窓のいない段は、いずれ消えるので比べない）。"""
+    out = []
+    for st in node["stages"]:
+        if _stage_wins(st):
+            out.append(st["key"])
+        for c in st["cells"]:
+            if "node" in c:
+                out += _stage_keys(c["node"])
+    return out
+
+
+def _best_view(state, mon, area, ptiles, tol):
+    """置いた組と比べる見え方を選ぶ。今の最上段だけでなく、記録にあるどの段を前に出した見え方とも比べ、違う領域がいちばん小さいもの
+    （同じ形なら 0）を使う。並んだら今の見え方。例: lr・thirds の順に置いて thirds が前にあるとき (1/1),1 を置くと、
+    thirds とは画面全体が違うが lr とは左半分だけが違うので、lr を前に出して、その左の子にする。"""
+    def size(region):
+        return 0.0 if region is None else (region[2] - region[0]) * (region[3] - region[1])
+    best, best_size = state, size(_compare(state["mons"][mon], area, ptiles, tol)[4])
+    for key in _stage_keys(state["mons"][mon]):
+        if best_size == 0.0:
+            break
+        cand = raise_stage(state, key)
+        s = size(_compare(cand["mons"][mon], area, ptiles, tol)[4])
+        if s < best_size - 1e-9:
+            best, best_size = cand, s
+    return best
+
+
 def apply_placement(state, placement, tol=DEFAULT_TOL):
     """置いた組を記録に当てた、新しい記録を返す（元は変えない）。
     窓は元のタイルから消える（そのタイルは空になる）。形が今と同じなら、窓はそのタイルのスタックに加わるだけで、段は増えない。"""
@@ -214,21 +257,11 @@ def apply_placement(state, placement, tol=DEFAULT_TOL):
     if not ptiles:
         return state
     _remove_windows(state, {w for ws in pwins for w in ws})
-    root = state["mons"].get(mon)
-    if root is None:
-        root = state["mons"][mon] = _empty_root(state)
-
-    old_cells = visible_tiles(root)
-    old = [_r(c["tile"]) for c in old_cells]
-    kept = []                                    # 新しい並びのうち、置いた組でないもの: (矩形, 元のマス か None)
-    for c, t in zip(old_cells, old):
-        if outside(t, area, tol):
-            kept.append((t, c))
-        elif not contains(area, t, tol):         # 範囲をまたぐタイル: 範囲の外に残る部分を空のタイルにする
-            kept += [(p, None) for p in subtract(t, area, tol)]
-    new = [t for t, _ in kept] + ptiles
-
-    region = region_between(old, new, tol)
+    if state["mons"].get(mon) is None:
+        state["mons"][mon] = _empty_root(state)
+    state = _best_view(state, mon, area, ptiles, tol)
+    root = state["mons"][mon]
+    old_cells, old, kept, new, region = _compare(root, area, ptiles, tol)
     if region is None:                           # 同じ形の当て直し: スタック
         for t, ws in zip(ptiles, pwins):
             cell = next((c for c in old_cells if same(_r(c["tile"]), t, tol)), None)

@@ -218,6 +218,24 @@ check("1,1 → (1/1),1（左の窓を使い回す）: 1,1 の段の子に、左�
       ((0, 0, 1, 1), [[((0, 0, .5, 1), [[(rnd(LT), (1,)), (rnd(LB), (3,))]]), (rnd(R), (2,))]]))
 check("段の名前は 1,1 のまま（左の分け方は子の段）", st["mons"]["0"]["stages"][0]["expr"], "1,1")
 
+# ---- 前面でない段とも比べる: lr・thirds の順に置き、thirds が前のまま (1/1),1 を置く
+st = place(S.empty_state(), [L, R], [1, 2], expr="lr")
+st = place(st, [T1, T2, T3], [3, 4, 5], expr="thirds")
+st = place(st, [LT, LB, R], [6, 7, 8], expr="(1/1),1")
+S._prune(st["mons"]["0"])                              # 窓のいない、最初の空の段を消す（reconcile と同じ）
+root = st["mons"]["0"]
+check("前面でない lr とも比べる: 根の段は lr と thirds の 2 つ（(1/1),1 は兄弟にならない）", [x["expr"] for x in root["stages"]], ["lr", "thirds"])
+check("(1/1),1 は lr の左の子（左半分の範囲に、分けた段と元の左）", shape(root["stages"][0]["cells"][0]["node"]),
+      ((0, 0, .5, 1), [[(rnd(LT), (6,)), (rnd(LB), (7,))], [(rnd(L), (1,))]]))
+check("lr の右のタイルに、同じ位置に置いた窓 8 が重なる", root["stages"][0]["cells"][1]["wins"], [2, 8])
+st = place(st, [L, R], [9, 10], expr="lr")
+S._prune(st["mons"]["0"])
+check("後ろにある段と同じ形を置き直すと、その段のスタックになる（段は増えない）", len(st["mons"]["0"]["stages"]), 2)
+st = place(S.empty_state(), [L, R], [1, 2], expr="lr")
+st = place(st, [S.FULL], [3], expr="full")
+S._prune(st["mons"]["0"])
+check("どの段とも同じでなければ、今の前面と比べる（full と lr は兄弟）", [x["expr"] for x in st["mons"]["0"]["stages"]], ["full", "lr"])
+
 # ---- 段の並びを重なり順に合わせる（follow_z）
 st = place(S.empty_state(), [L, R], [1, 2], expr="lr")
 st = place(st, [T1, T2, T3], [3, 4, 5], expr="thirds")
