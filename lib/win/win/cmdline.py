@@ -5,7 +5,7 @@
   {"op": "run", "line": "実行する行", "via"?: "key"} → {"kind": "done" | "show" | "error", "text": 出力か理由}（via: モードの外のキーから）
   {"op": "history"}                         → {"lines": [履歴（古い順）]}
   {"op": "stage", "key": 段の名前}           → {"ok": 真偽}（その段を最上段として記録する。窓を前面に出すのは拡張）
-  {"op": "slots"}                           → いまの並び {"tiles", "extras", "focus", "base": {"name", "rect"}, "stages"}（tiles は段の最上段のタイル。extras は段の外の窓（棚）。stages は段の木）
+  {"op": "slots", "floating"?: [窓の ID]}    → いまの並び {"tiles", "extras", "focus", "base": {"name", "rect"}, "stages"}（tiles は段の最上段のタイル。extras は段の外の窓（棚）。stages は段の木）
   {"op": "monitors"}                        → {"monitors": [{"name", "rect", "primary"}]}（左から右の順）
   {"op": "monitor", "x": 左上の x, "y": 左上の y} → 以後の依頼の基準のモニタを固定する（x を省くと、前面の窓のいるモニタに従う）。答えは monitors と同じ
   {"op": "windows"}                         → {"windows": [{"id", "sel", "cls", "title", "focus", "min", "mon", "slot", "layer", "layers", "ord"}]}（前面に近い順）
@@ -110,12 +110,13 @@ class CmdLine:
 
     # ---- 窓の並び・一覧 ----
 
-    def slots(self, wc=None, screen=None):
-        """wc・screen を渡すと、それを使う（命令の実行中に、別のスレッドから答えるとき。基準のモニタの共有の値を書き換えない）。"""
+    def slots(self, wc=None, screen=None, floating=()):
+        """wc・screen を渡すと、それを使う（命令の実行中に、別のスレッドから答えるとき。基準のモニタの共有の値を書き換えない）。
+        floating は win mode で Shift 付きの札で浮かせた窓（段の並びを重なり順に合わせるとき、数えない）。"""
         wc = wc or self.wc
         with wc.snapshot():
             screen = screen or default_screen()
-            stacks = tile_stacks(wc, screen)
+            stacks = tile_stacks(wc, screen, floating)
             extras = extra_stacks(wc, stacks, screen)
             focus = next((w["id"] for w in normal_windows(wc) if w.get("focus")), None)
         pack = lambda sts: [{"index": st["index"], "rect": list(st["rect"]), "layers": [w["id"] for w in st["layers"]], "top": st["top"],
@@ -124,7 +125,7 @@ class CmdLine:
         return {"tiles": pack(stacks), "extras": pack(extras), "focus": focus, "base": {"name": screen.name, "rect": list(screen.rect)},
                 "stages": getattr(stacks, "stages", None)}
 
-    def slots_during_run(self):
+    def slots_during_run(self, floating=()):
         """命令（run）の実行中に頼まれた slots に、実行を待たずに答える。命令のほうとは別の D-Bus の窓口を使い、
         基準のモニタも共有の値（_DEFAULT_SCREEN）を使わず、ここで決める（実行中の命令の基準を変えないため）。"""
         if getattr(self, "_rwc", None) is None:
@@ -135,7 +136,7 @@ class CmdLine:
                 screen = screen_at(*self.monitor)
             except WinError:
                 screen = None
-        return self.slots(self._rwc, screen or find_screen())
+        return self.slots(self._rwc, screen or find_screen(), [int(x) for x in floating or []])
 
     def monitors(self):
         return {"monitors": [{"name": s.name, "rect": list(s.rect), "primary": s.primary} for s in all_screens()]}
@@ -245,7 +246,9 @@ class CmdLine:
             return {"ok": bool(stagerec.raise_stage(str(req.get("key", ""))))}
         if op == "layouts" and req.get("area"):    # visual mode で選んだ範囲に当てはめた位置
             return self.layouts(req.get("area"))
-        if op in ("slots", "monitors", "windows", "layouts", "sets", "commands", "groups", "apps", "save_preview", "group_members"):
+        if op == "slots":
+            return self.slots(floating=[int(x) for x in req.get("floating") or []])
+        if op in ("monitors", "windows", "layouts", "sets", "commands", "groups", "apps", "save_preview", "group_members"):
             return getattr(self, op)()
         return {"error": f"知らない依頼です: {op}"}
 
@@ -342,7 +345,7 @@ def run_cmdline():
             answer({}, lambda: {"error": "依頼は JSON のオブジェクトにしてください"})
             continue
         if req.get("op") in READ_DURING_RUN and running.is_set():
-            answer(req, cl.slots_during_run)
+            answer(req, lambda req=req: cl.slots_during_run(req.get("floating")))
         else:
             jobs.put(req)
     jobs.put(None)

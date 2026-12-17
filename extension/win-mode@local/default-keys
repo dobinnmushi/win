@@ -2,7 +2,7 @@
 # 自分の割り当ては ~/.config/win/keys に書く（これに足される。モードに入るたびに読み直すので、再ログインは要らない）。
 # 書き方は extension/win-mode@local/keys.js の先頭を参照。
 
-# 移る（数字は回数。3j は下へ 3 つ）
+# 移る（数字は回数。3j は下へ 3 つ）。枠が動くだけで、窓は前面に出さない（Enter で決めたとき・m や : の命令を使うときに前面にする）
 map h focus left
 map j focus down
 map k focus up
@@ -20,8 +20,8 @@ map f hint              # 札の窓へ移って、モードを抜ける
 map F hint stay         # 札の窓を選んで、モードに残る（続けて m・H・L などを使う）
 
 # 決める・戻る
-map <CR> exit
-map <Esc> cancel
+map <CR> exit           # 選んでいる窓を前面にして、モードを抜ける
+map <Esc> cancel        # 入る前の窓に戻して、モードを抜ける
 
 # 操作（d のあとに移動: dj で下の窓を閉じる。dd で今の窓を閉じる）
 map d operator close
@@ -39,7 +39,7 @@ map : cmdline
 
 # win の命令（右側は `win ...` の命令。選択の小窓を開く命令でも、実行のあいだはモードを外して、終わると戻る）
 map t win layout        # 型で分割配置
-map v visual            # 範囲を選ぶ（visual mode）。hjkl・番号で動いた窓をすべて覆う範囲が青くなり、t・o・:place がその範囲に効く。もう一度 v か Esc でやめる
+map v visual            # 範囲を選ぶ（visual mode）。hjkl・番号で動いた窓をすべて覆う範囲が青くなり、t・o・:place はその範囲に、d・m・M・H・L はその中の窓すべてに効く。もう一度 v か Esc でやめる
 map o win here          # 選んだ窓を、今の窓と同じ位置に重ねる
 map r win run           # 登録したコマンドを一覧から実行
 map s win set           # 保存した窓の並び（セット）を適用
@@ -53,12 +53,13 @@ map [ stack prev
 map } loop group next
 map { loop group prev
 
-# 段（同じ範囲に重ねて置いた型。a で範囲を親へ広げ、i で中の子の範囲を選び、n・N で段を選んで Enter で切り替える。Esc でやめる）
-map a stage up          # 今のタイルを含む範囲へ。続けて押すと、その親の範囲へ
-map i stage child       # 今の範囲の中の、子の範囲を選ぶ（n・N で選んで Enter）
-map n stage next        # 段（子の範囲）の一覧で、次を選ぶ
-map N stage prev        # 前を選ぶ
-map z stage list        # 段の一覧のモード（今の段を中心に、親・同じ範囲・子の段を番号つきで並べる。番号でたどり、Enter で切り替える）
+# 段（範囲に当てた型。段の木をたどる: a で親へ、i で子へ、n・N で兄弟の中を動き、Enter で切り替える。Esc でやめる。
+# 同じ範囲に重ねた段（lr と thirds など）の親は、その範囲を 1 枚で覆う仮想の段）
+map a stage up          # 親の段へ（一覧は出さず、範囲を青い枠で示す）
+map i stage child       # 子の段へ（兄弟を横に並べて出す）
+map n stage next        # 兄弟の段の、次へ
+map N stage prev        # 兄弟の段の、前へ
+map z stage list        # 段の木の一覧のモード（今の段を中心に、親を上・兄弟を横・子と孫を下に番号つきで並べる。番号でたどり、Enter で切り替える）
 
 # デスクトップ（gt で次、gT で前、3gt でデスクトップ 3。切り替えたらモードを抜ける）
 map gt desktop next

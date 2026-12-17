@@ -77,9 +77,9 @@ const HELP = [
             ['loop group next', '次のグループへ'], ['loop group prev', '前のグループへ'], ['win group select', 'グループを選んで表示'],
         ]],
         ['段', [
-            ['stage up', '今のタイルを含む範囲の段の一覧を出す（続けて押すと親の範囲へ）'], ['stage child', '今の範囲の中の、子の範囲を選ぶ'],
-            ['stage next', '段の一覧で次を選ぶ（Enter で切り替える。Esc でやめる）'], ['stage prev', '段の一覧で前を選ぶ'],
-            ['stage list', '段の一覧のモード（番号でたどり、Enter で切り替える）'],
+            ['stage up', '段の木で親へ移る（一覧は出さない。同じ範囲に重ねた段の親は、その範囲を 1 枚で覆う仮想の段）'], ['stage child', '段の木で子へ移り、兄弟を横に並べて出す'],
+            ['stage next', '兄弟の段の、次へ移る（Enter で切り替える。Esc でやめる）'], ['stage prev', '兄弟の段の、前へ移る'],
+            ['stage list', '段の木の一覧のモード（今の段を中心に、親を上・兄弟を横・子と孫を下に番号つきで並べる。番号でたどり、Enter で切り替える）'],
         ]],
         ['モニタ・デスクトップ', [
             ['monitor next', '操作の対象のモニタを切り替える'], ['monitor prev', '操作の対象のモニタを前へ'],
@@ -89,7 +89,7 @@ const HELP = [
     ['窓を並べる・置く', [
         ['型で並べる・重ねる', [
             ['win layout', '型を選んで分割配置'], ['win here', '選んだ窓を、今の窓と同じ位置に重ねる'],
-            ['visual', '範囲を選ぶ（hjkl・番号で動いた窓をすべて覆う範囲。layout・here・place がその範囲に効く。v か Esc でやめる）'],
+            ['visual', '範囲を選ぶ（hjkl・番号で動いた窓をすべて覆う範囲。layout・here・place はその範囲に、d・m・M・H・L などはその中の窓すべてに効く。v か Esc でやめる）'],
         ]],
         ['別のモニタへ送る', [
             ['win send prev', '前のモニタへ送る'], ['win send next', '次のモニタへ送る'],
@@ -116,7 +116,7 @@ const HELP = [
     ]],
     ['win mode', [
         ['', [
-            ['exit', '今の窓に決めて、モードを抜ける'], ['cancel', '元の窓に戻して、モードを抜ける'], ['help', 'このキー一覧'],
+            ['exit', '選んでいる窓を前面にして、モードを抜ける（hjkl などでたどるあいだは、窓を前面に出さない）'], ['cancel', '元の窓に戻して、モードを抜ける'], ['help', 'このキー一覧'],
         ]],
     ]],
 ];
@@ -235,9 +235,10 @@ export function buildKeymap(...texts) {
 //   {type:'cleared'}                       Esc で、途中の入力を捨てた
 //   {type:'none', keys}                    どれにも当たらなかった（途中の入力は捨てる）
 //   {type:'run', action, count, reg?}      ふつうの動作（count は数字がなければ null。reg は mark の名前）
-//   {type:'operate', action, count, motion, target}  操作。motion は移動の動作（target==='current' なら今の窓）
+//   {type:'operate', action, count, motion, target}  操作。motion は移動の動作（target==='current' なら今の窓、'visual' なら visual mode の範囲）
+// visual を真にしておくと（拡張が visual mode のあいだ立てる）、操作のキーは移動を待たずに target 'visual' で返る。
 export class KeyEngine {
-    constructor(map) { this.map = map; this.reset(); }
+    constructor(map) { this.map = map; this.visual = false; this.reset(); }
 
     reset() {
         this.count = '';
@@ -321,6 +322,11 @@ export class KeyEngine {
             const op = this.op, count = this._total();
             this.reset();
             return {type: 'operate', action: op.action, count, motion: own ? null : entry.action, target: own ? 'current' : 'motion'};
+        }
+        if (entry.action.kind === 'operator' && this.visual) {     // visual mode: 移動を待たず、選んだ範囲にすぐ作用する（vim の v のあとの d）
+            const count = this._total();
+            this.reset();
+            return {type: 'operate', action: entry.action, count, motion: null, target: 'visual'};
         }
         if (entry.action.kind === 'operator') {
             this.op = entry;

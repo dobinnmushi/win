@@ -2,6 +2,7 @@
 // 見た目そのものは見ない（実機か tests/winmode/run.sh で確かめる）。置き場所・空のタイル・重なりのアイコン・棚の番号と hjkl の届き方を見る。
 // 使い方: node --import ./tests/winmode/stub/reg.mjs tests/winmode/stages-draw-smoke.mjs
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 const dir = new URL('../../extension/win-mode@local', import.meta.url).href;
 const {default: WinMode} = await import(dir + '/extension.js');
 
@@ -96,7 +97,7 @@ const data = {
   console.log('ok 棚がなければ位置のまま・閉じた窓のタイルは空');
 }
 
-{ // 段を選ぶ: a で範囲の段の一覧、n で次、Enter で切り替える（窓を前面に出し、補助プロセスに知らせ、取り直す）
+{ // 段を選ぶ: a で仮想の親へ、i で子へ、n で兄弟へ、Enter で切り替える（窓を前面に出し、補助プロセスに知らせ、取り直す）
   frames[7] = [0, 0, 960, 1080]; frames[8] = [960, 0, 960, 1080];
   order = [7, 8, 1, 2, 3, 5];
   const raised = [], asked = [];
@@ -115,16 +116,20 @@ const data = {
   w._draw({...data, extras: [], stages: tree});
   raised.length = 0;                                  // 描いたときに前面の窓を選んだ分は数えない
   const act = (verb, arg) => w._runAction({action: {verb, args: arg ? [arg] : []}, count: null});
-  act('stage', 'next');
-  assert.equal(w._stagePick, null, 'a の前の n は何もしない');
+  const kids = x => x.children.filter(c => typeof c.style_class === 'string');
+  const list = () => w._layer.children.filter(x => x.style_class === 'winmode-stagelist' && !x.destroyed).pop();
   act('stage', 'up');
-  assert.deepEqual([w._stagePick.mode, w._stagePick.idx, w._stagePick.path.length], ['stages', 0, 1]);
-  const list = w._layer.children.find(x => x.style_class === 'winmode-stagelist');
-  assert.equal(list.children.length, 3, '段 2 つと案内');
+  assert.deepEqual([w._stagePick.cur.kind, w._stagePick.list], ['range', false], 'a は一意の親（同じ範囲の段の仮想の親）へ移るだけ');
+  assert.equal(kids(list()).length, 2, 'a のあとは今の節の 1 行と案内だけ（選ぶ一覧は出さない）');
+  act('stage', 'up');
+  assert.equal(w._stagePick.cur.kind, 'range', '根より上はない');
   act('stage', 'child');
-  assert.equal(w._stagePick.mode, 'stages', '子の範囲がなければ、そのまま');
+  assert.deepEqual([w._stagePick.cur.stage.key, w._stagePick.list], ['s2', true], 'i で最初の子へ');
+  const rowsNow = kids(list());
+  assert.equal(rowsNow.length, 3, '親の行・兄弟の行・案内');
+  assert.equal(kids(rowsNow[1]).length, 2, '兄弟（s2 と lr）は横に並ぶ');
   act('stage', 'next');
-  assert.equal(w._stagePick.idx, 1);
+  assert.equal(w._stagePick.cur.stage.key, 's1', 'n で兄弟の lr へ');
   act('exit');
   await new Promise(r => setTimeout(r, 0));
   assert.equal(w._stagePick, null);
@@ -142,6 +147,14 @@ const data = {
   act('focus', 'right');
   assert.equal(w._stagePick, null);
   assert.equal(w._sel, 1);
+  // a の前の n は、今の段から始めて兄弟を選ぶ。表に出ている節で Enter しても、何もしない
+  asked.length = 0;
+  act('stage', 'next');
+  assert.equal(w._stagePick.cur.stage.key, 's1');
+  act('stage', 'up');
+  act('exit');
+  await new Promise(r => setTimeout(r, 0));
+  assert.deepEqual(asked, [], '仮想の親の最上段（s2）はもう表に出ている');
   global.get_window_actors = base;
   console.log('ok 段を選んで切り替える');
 }
@@ -169,17 +182,19 @@ const data = {
            extras: [], focus: 1, stages: tree});
   raised.length = 0;
   w._runAction({action: {verb: 'stage', args: ['list']}, count: null});
-  assert.equal(w._stageList.key, 's3', '選んでいるタイルを含む最小の範囲の段が中心');
-  const rows = () => w._layer.children.find(x => x.style_class === 'winmode-stagelist').children
-      .filter(x => typeof x.style_class === 'string' && x.style_class.startsWith('winmode-stagerow')).length;
-  assert.equal(rows(), 2, '親 s2 と中心 s3 の 2 行（lr の s1 は親の範囲の段なので、親を中心にすると並ぶ）');
-  assert.deepEqual(w._stageList.entries.map(e => [e.stage.key, e.num]), [['s2', 1]]);
+  const nm = n => (n.kind === 'stage' ? n.stage.key : `range:${n.rect[2]}`);
+  const ents = () => w._stageList.entries.map(e => [nm(e.node), e.num]);
+  assert.equal(nm(w._stageList.cur), 's3', '選んでいるタイルを含む最小の範囲の最上段が中心');
+  assert.deepEqual(ents(), [['range:1920', 2], ['s2', 1]], '親は外側から並べ、近い親から番号（段が 1 つの左の範囲は、範囲の節を作らない）');
   w._stageListKey('1');
-  assert.equal(w._stageList.key, 's2', '番号で中心が変わる');
-  assert.deepEqual(w._stageList.entries.map(e => [e.stage.key, e.num]), [['s1', 1], ['s3', 2]]);
-  w._stageListKey('5');
-  assert.equal(w._stageList.key, 's2', 'ない番号は知らせるだけ');
-  w._stageListKey('1');
+  assert.equal(nm(w._stageList.cur), 's2', '番号で中心が変わる');
+  assert.deepEqual(ents(), [['range:1920', 1], ['s1', 2], ['s3', 3]], '親 → 兄弟（lr）→ 子（左の段がじかに子）');
+  const box = w._layer.children.filter(x => x.style_class === 'winmode-stagelist' && !x.destroyed).pop();
+  const heads = box.children.filter(x => x.style_class === 'winmode-stagelist-head').map(x => x.text);
+  assert.deepEqual(heads, ['親', '中心と兄弟', '子'], '「この範囲の段」の見出しはない。孫がなければ孫の見出しもない');
+  w._stageListKey('9');
+  assert.equal(nm(w._stageList.cur), 's2', 'ない番号は知らせるだけ');
+  w._stageListKey('2');
   w._stageListKey('Return');
   await new Promise(r => setTimeout(r, 0));
   assert.equal(w._stageList, null);
@@ -227,6 +242,39 @@ const data = {
   act('cancel');
   assert.equal(w._visual, null, 'Esc は選ぶのをやめるだけ');
   assert.ok(w._root, 'モードは抜けない');
+  { // 範囲の中の窓すべてに: d（移動を待たずに閉じる）と、窓 1 枚にかける命令（min など。-w で窓ごとに）
+    const {KeyEngine, buildKeymap} = await import(dir + '/keys.js');
+    const eng = w._engine = new KeyEngine(buildKeymap(readFileSync(new URL(dir + '/default-keys'), 'utf8')).map);
+    act('visual');
+    assert.equal(eng.visual, true, 'visual mode のあいだ、キーの状態機械も知っている');
+    act('focus', 'right');
+    assert.deepEqual(w._visualWindows(), [1, 3], '範囲の中のタイルの、手前の窓（重なりの奥の窓 2 は入れない）');
+    const closed = [];
+    for (const id of [1, 2, 3]) w._actors.get(id).meta_window.delete = () => closed.push(id);
+    w._refreshSoon = () => {};
+    for (const r of eng.feed('d')) if (r.type === 'operate') w._operate(r);
+    assert.deepEqual(closed, [1, 3], 'd だけで、範囲の窓をすべて閉じる');
+    assert.equal(w._visual, null);
+    assert.equal(eng.visual, false);
+    const lines = [];
+    w._helper = {request: async r => { lines.push(r.line); return {kind: 'done'}; }};
+    w._refreshNow = async () => {};
+    act('visual'); act('focus', 'left');                  // 今は真ん中の列にいる
+    act('win', 'min');
+    await new Promise(r => setTimeout(r, 0));
+    assert.deepEqual(lines, ['min -w 1', 'min -w 3'], 'min を範囲の窓ごとに');
+    assert.equal(w._visual, null);
+    lines.length = 0;
+    act('visual');
+    const runLine = w._runLine;
+    w._runLine = line => { lines.push(line); return Promise.resolve({kind: 'done'}); };
+    w._runAction({action: {verb: 'win', args: ['min', '-w', 'firefox']}, count: null});
+    await new Promise(r => setTimeout(r, 0));
+    assert.deepEqual(lines, ['min -w firefox'], '窓を指定した命令は、そのまま');
+    act('cancel');
+    w._runLine = runLine;
+    w._engine = undefined;
+  }
   // 型の小窓（t）: 範囲を添えて型の位置を尋ね、決めたら --area つきで実行する
   const {nativeFlow} = await import(dir + '/flows.js');
   const asked = [], ran = [];
@@ -282,7 +330,7 @@ const data = {
   w = mk();
   act(w, 'hint', 'stay');
   w._hintKey(lab(8).toUpperCase());
-  assert.deepEqual(raised, ['act8', 'act8'], 'Shift 付き: 窓 8 だけを前に出す（描き直して、棚の窓 8 を選ぶ）');
+  assert.deepEqual(raised, ['act8'], 'Shift 付き: 窓 8 だけを前に出す（描き直して、棚の窓 8 を選ぶ。選ぶだけでは、もう一度前に出さない）');
   assert.deepEqual(asked, [], '段の記録は変えない');
   const fl = w._tiles.find(t => t.float);
   assert.deepEqual([fl.index, fl.top, fl.shelf], [5, 8, true], '浮いた窓は棚の続きの番号');
@@ -307,4 +355,42 @@ const data = {
   global.get_window_actors = base;
   console.log('ok f の格子・Shift で窓だけ・df');
 }
+{ // たどっただけでは前面の窓を変えない。Enter・今の窓に効く命令の直前にだけ、選んでいる窓を前面にする。描き直しでも選択を保つ
+  order = [1, 2, 3, 5];
+  const acts = [], asked = [];
+  const base = global.get_window_actors;
+  let focus = 1;
+  global.get_window_actors = () => order.map(id => { const a = actor(id); a.meta_window.activate = () => { acts.push(id); focus = id; }; return a; });
+  Object.defineProperty(global.display, 'focus_window', {configurable: true, get: () => ({get_id: () => focus})});
+  const w = fresh();
+  w._helper = {request: async r => { asked.push(r); return {kind: 'done'}; }};
+  w._refreshNow = async () => {};
+  w._watchWhileBusy = () => () => {};
+  let left = false;
+  w._leave = () => { left = true; };
+  w._pending = [];
+  w._applyMonitor = () => {};
+  w._start({...data}, false);
+  assert.equal(w._sel, 0);
+  w._runAction({action: {verb: 'focus', args: ['right']}, count: null});
+  assert.equal(w._sel, 1, 'l で右のタイルへ');
+  assert.deepEqual(acts, [], 'たどっただけでは前面に出さない');
+  w._start({...data}, true);
+  assert.equal(w._sel, 1, '描き直しても、選んでいたタイルのまま（前面の窓は変わっていない）');
+  await w._execLine('min');
+  assert.deepEqual(acts, [3], '今の窓に効く命令の直前に、選んでいる窓（重なりの手前の 3）を前面に');
+  assert.deepEqual(asked.map(r => r.line), ['min']);
+  focus = 1;                                       // ほかの理由で前面の窓が替わった（Alt+Tab など）
+  w._start({...data}, true);
+  assert.equal(w._sel, 0, '前面の窓が替わったら、それに付いていく');
+  w._runAction({action: {verb: 'focus', args: ['right']}, count: null});
+  acts.length = 0;
+  w._runAction({action: {verb: 'exit', args: []}, count: null});
+  assert.deepEqual([acts, left], [[3], true], 'Enter で選んでいる窓を前面にして抜ける');
+  delete global.display.focus_window;
+  global.display.focus_window = null;
+  global.get_window_actors = base;
+  console.log('ok たどるだけでは前面に出さない');
+}
+
 console.log('stages draw smoke ok');

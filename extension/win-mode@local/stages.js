@@ -87,26 +87,122 @@ export function stagePath(tree, key) {
     return (tree && walk(tree)) || [];
 }
 
-// 段の一覧のモード（z）に並べる、段 key の近くの段。番号は 1 から max まで（近いものから: 親 → 同じ範囲の段 → 子 → 孫）。
-//   parents:  たどる親の段（外側から順。近い親から番号）   here: [その段, 同じ範囲のほかの段…]
-//   children: 子の範囲ごとの段の列 [{node, stages: [...]}]   grand: 孫の範囲ごと（子の範囲の各段の、子の範囲）
-// 各段は {stage, num}（num は番号。番号が尽きたものは並べない。中心の段は num が 0）。見つからなければ null。
-export function relatives(tree, key, {max = 9, parents: maxParents = 3} = {}) {
+// ---- 段の木（a・i・n・N と z でたどる木） ----
+// 記録の節（範囲）は、そのままでは段の列を持つだけなので、段そのものを木の節にした形を作る。
+//   範囲の節 {kind: 'range', rect, node, parent, children: [段の節…]}
+//     同じ範囲に重ねた段の、仮想の親（その範囲を 1 枚で覆う段）。子は、その範囲の段（段の列の順。先頭が最上段）。
+//   段の節   {kind: 'stage', rect, node, stage, parent, children: [範囲の節か段の節…]}
+//     子は、その段のマスにある範囲（入れ子の範囲）。
+// 段が 1 つしかない範囲は、範囲の節を作らず、その段の節をじかに置く（範囲と段が同じものなので、a・i で 2 回たどらずにすむ）。
+//   例: 1,1 の左を (1/1) に分けた形 → 段 1,1 の子が、左半分の段 (1/1)。
+// 根は、モニタ全体の範囲の節（lr と thirds が両方あれば、その 2 つが根の子になる）。モニタ全体に段が 1 つだけなら、その段の節。
+export function stageTree(tree) {
+    if (!tree) return null;
+    const stageNode = (node, st, parent) => {
+        const s = {kind: 'stage', rect: node.rect, node, stage: st, parent, children: []};
+        s.children = st.cells.filter(c => c.node).map(c => range(c.node, s));
+        return s;
+    };
+    const range = (node, parent) => {
+        if (node.stages.length === 1) return stageNode(node, node.stages[0], parent);
+        const r = {kind: 'range', rect: node.rect, node, parent, children: []};
+        r.children = node.stages.map(st => stageNode(node, st, r));
+        return r;
+    };
+    return range(tree, null);
+}
+
+// 枠 rect を含む、表に出ている最小の範囲の、最上段（段の節）。rect が木に入らなければ null。
+export function stageAt(root, rect) {
+    if (!root || !inside(rect, root.rect)) return null;
+    let cur = root;
+    for (;;) {
+        const top = cur.kind === 'range' ? cur.children[0] : cur;
+        const next = top && top.children.find(c => inside(rect, c.rect));
+        if (!next) return top || null;
+        cur = next;
+    }
+}
+
+// 段の木で、段 key の段の節（なければ null）
+export function findStageNode(root, key) {
+    if (!root) return null;
+    if (root.kind === 'stage' && root.stage.key === key) return root;
+    for (const c of root.children) { const r = findStageNode(c, key); if (r) return r; }
+    return null;
+}
+
+// 節が切り替えたときに前に出す段（段の節はその段、範囲の節はその最上段）
+export function nodeStage(n) {
+    return n.kind === 'stage' ? n.stage : n.node.stages[0];
+}
+
+// 段 key が、いま表に出ているか（根からたどる親の段も含め、どれも段の列の先頭）
+export function isShown(tree, key) {
     const path = stagePath(tree, key);
-    if (!path.length) return null;
-    const {node, stage} = path[path.length - 1];
+    return path.length > 0 && path.every(({node, stage}) => node.stages[0] === stage);
+}
+
+// 根から節 n の親までの節（外側から順）
+export function ancestors(n) {
+    const out = [];
+    for (let p = n.parent; p; p = p.parent) out.unshift(p);
+    return out;
+}
+
+// 節 n の兄弟（n を含む。親がなければ [n]）
+export function siblings(n) {
+    return n.parent ? n.parent.children : [n];
+}
+
+// 節の 1 行の短い名前。範囲の節は、段がいくつ重なった範囲か
+export function nodeTitle(n) {
+    return n.kind === 'stage' ? stageTitle(n.stage) : `範囲（${n.children.length} 段）`;
+}
+
+// 段の一覧のモード（z）に並べる、節 center の近くの節。番号は 1 から max まで、近いものから（親 → 兄弟 → 子 → 孫）。
+//   parents:  たどる親（外側から順。近い親から番号。parents 個まで）
+//   siblings: center を含む兄弟（center は num 0）
+//   children: center の子
+//   grand:    番号の付いた子ごとの、その子の子 [[…], […]]
+// 各要素は {node, num}。番号が尽きたものは並べない。
+// more は、出しきれなかった側の次の節（見切れさせて、続きがあることを示す）: {parents, siblings, children, grand}（なければ null）
+export function relatives(center, {max = 9, parents: maxParents = 3} = {}) {
+    if (!center) return null;
     let num = 0;
-    const take = st => (num < max ? {stage: st, num: ++num} : null);
-    const parents = path.slice(0, -1).reverse().slice(0, maxParents).map(x => take(x.stage)).filter(Boolean).reverse();
-    const here = [{stage, num: 0}, ...node.stages.filter(st => st !== stage).map(take).filter(Boolean)];
-    const kids = st => st.cells.filter(c => c.node).map(c => c.node);
-    const children = kids(stage).map(n => ({node: n, stages: n.stages.map(take).filter(Boolean)})).filter(g => g.stages.length);
+    const take = n => (num < max ? {node: n, num: ++num} : null);
+    const more = {parents: null, siblings: null, children: null, grand: null};
+    const near = ancestors(center).reverse();
+    const parents = [];
+    for (const n of near) {
+        const e = parents.length < maxParents ? take(n) : null;
+        if (!e) { more.parents = n; break; }
+        parents.push(e);
+    }
+    parents.reverse();
+    const pick = (nodes, side) => {
+        const out = [];
+        for (const n of nodes) {
+            const e = take(n);
+            if (!e) { if (!more[side]) more[side] = n; break; }
+            out.push(e);
+        }
+        return out;
+    };
+    const sibs = [];
+    for (const n of siblings(center)) {
+        if (n === center) { sibs.push({node: n, num: 0}); continue; }
+        const e = take(n);
+        if (!e) { more.siblings = more.siblings || n; continue; }
+        sibs.push(e);
+    }
+    const children = pick(center.children, 'children');
+    if (!more.children && children.length < center.children.length) more.children = center.children[children.length];
     const grand = [];
-    for (const g of children)
-        for (const {stage: st} of g.stages)
-            for (const n of kids(st)) {
-                const stages = n.stages.map(take).filter(Boolean);
-                if (stages.length) grand.push({node: n, stages});
-            }
-    return {node, stage, parents, here, children, grand};
+    for (const c of children) {
+        const g = pick(c.node.children, 'grand');
+        if (g.length) grand.push(g);
+        if (g.length < c.node.children.length) { more.grand = more.grand || c.node.children[g.length]; break; }
+    }
+    return {center, parents, siblings: sibs, children, grand, more};
 }

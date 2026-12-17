@@ -24,6 +24,7 @@ t('操作 dj は下の窓を閉じる', () => {
     const r = one(mk().eng, ['d', 'j']);
     assert.equal(r.type, 'operate'); assert.equal(r.action.verb, 'close'); assert.equal(r.motion.text, 'focus down'); assert.equal(r.target, 'motion');
 });
+t('visual mode では d が移動を待たずに範囲へ', () => { const {eng} = mk(); eng.visual = true; const r = one(eng, ['d']); assert.equal(r.type, 'operate'); assert.equal(r.target, 'visual'); assert.equal(r.motion, null); });
 t('dd は今の窓', () => { const r = one(mk().eng, ['d', 'd']); assert.equal(r.type, 'operate'); assert.equal(r.target, 'current'); });
 t('回数は操作の前後どちらでも 2dj・d2j', () => {
     assert.equal(one(mk().eng, ['2', 'd', 'j']).count, 2);

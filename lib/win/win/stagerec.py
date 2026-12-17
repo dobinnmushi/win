@@ -141,13 +141,17 @@ def ensure(wc, cfg, state, screens=None, ws=None):
     return state
 
 
-def current(wc, cfg, screens=None):
-    """今の窓に合わせた記録と段の外の窓: (記録, {キー: [窓の ID, ...]}, 窓, デスクトップの番号)。記録を Shell には書き戻さない。"""
+def current(wc, cfg, screens=None, floating=()):
+    """今の窓に合わせた記録と段の外の窓: (記録, {キー: [窓の ID, ...]}, 窓, デスクトップの番号)。記録を Shell には書き戻さない。
+    段の並びは、今の窓の重なり順に合わせる（floating の窓は数えない。stages.follow_z）。"""
+    from .dbus import normal_windows
     from .screen import all_screens
     screens = screens if screens is not None else all_screens()
     wins, ws = windows_now(wc, cfg, screens)
     state = ensure(wc, cfg, get(), screens, ws)
     state, out = stages.reconcile(state, wins, mons={mon_key(ws, s) for s in screens})
+    z = {w["id"]: k for k, w in enumerate(normal_windows(wc))}         # 下 → 上の順なので、大きいほど手前
+    state = stages.follow_z(state, z, floating)
     return state, out, wins, ws
 
 

@@ -31,6 +31,8 @@
 .winmode-stagelist-head { color: #78aeed; font-size: 13px; font-weight: bold; padding-top: 4px; }
 .winmode-stagelist-branch { color: rgba(255, 255, 255, 0.55); font-size: 12px; padding-left: 24px; }
 .winmode-stagelist-hint { color: rgba(255, 255, 255, 0.6); font-size: 13px; padding-top: 4px; }
+.winmode-stagetree-row { spacing: 12px; }
+.winmode-stagetree-sep { color: rgba(255, 255, 255, 0.35); font-size: 18px; padding: 4px 4px; }
 .winmode-shelf { background-color: rgba(255, 255, 255, 0.06); border-top: 1px solid rgba(255, 255, 255, 0.18); }
 
 /* 画面の下の文字は、白い窓の上でも読めるよう、暗い背景の札にする */

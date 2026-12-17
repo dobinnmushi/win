@@ -167,8 +167,15 @@ check("@slot:2 は空のタイル（窓なし）、@slot:4 は棚の窓 5", ([w[
 # 段の切り替え（補助プロセスの stage の依頼）: 左 2 列の下の段（thirds の 1・2 列目）を最上段にする
 low = sts.stages["stages"][0]["cells"][0]["node"]["stages"][1]["key"]
 check("段を最上段として記録できる", stagerec.raise_stage(low), True)
+for i in (1, 2):                                            # 拡張は切り替えるとき、その段の窓を前面へ出す
+    wc.wins[i] = wc.wins.pop(i)
 check("切り替えたあと: 最上段は thirds の 3 列（窓は動かしていない）", [[w["id"] for w in t["layers"]] for t in appstate.tile_stacks(wc, SCREEN)], [[1], [2], [3]])
 check("窓 4 は下の段に残る（棚には出ない）", [t["top"] for t in appstate.extra_stacks(wc, appstate.tile_stacks(wc, SCREEN), SCREEN)], [5])
+wc.wins[4] = wc.wins.pop(4)                                 # win mode を通さずに窓 4 を前面へ（Alt+Tab など）
+check("記録より重なり順を見る: 前面に出た窓 4 の段が最上段", [[w["id"] for w in t["layers"]] for t in appstate.tile_stacks(wc, SCREEN)], [[4], [], [3]])
+check("浮かせた窓は数えない: 窓 4 を除けば thirds の窓が手前", [[w["id"] for w in t["layers"]] for t in appstate.tile_stacks(wc, SCREEN, floating=[4])], [[1], [2], [3]])
+for i in (1, 2):
+    wc.wins[i] = wc.wins.pop(i)
 before = helper.json
 stagerec.raise_stage("nope")
 check("知らない段の名前では、記録の中身を変えない", json.loads(helper.json) == json.loads(before), True)

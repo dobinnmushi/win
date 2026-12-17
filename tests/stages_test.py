@@ -123,13 +123,13 @@ check("(1/1),1 の左上を閉じる: 空のタイルが残り、lr にはなら
 w = dict(alive)
 del w[1]
 st, out = S.reconcile(st0, w)
-check("lr の左の窓を閉じる: lr の左の段が消え、子の節はなくなる", shape(st["mons"]["0"]),
-      ((0, 0, 1, 1), [[(rnd(LT), (3,)), (rnd(LB), (4,)), (rnd(R), (2,))]]))
+check("lr の左の窓を閉じる: lr の左の段が消え、分けた段は lr の子の節として残る", shape(st["mons"]["0"]),
+      ((0, 0, 1, 1), [[((0, 0, .5, 1), [[(rnd(LT), (3,)), (rnd(LB), (4,))]]), (rnd(R), (2,))]]))
 
 w = {k: v for k, v in alive.items() if k == 2}
 st, out = S.reconcile(st0, w)
-check("左の窓を全部閉じる: 左は空の形を 1 段残す", shape(st["mons"]["0"]),
-      ((0, 0, 1, 1), [[(rnd(LT), ()), (rnd(LB), ()), (rnd(R), (2,))]]))
+check("左の窓を全部閉じる: 左は空の形を 1 段残す（子の節のまま）", shape(st["mons"]["0"]),
+      ((0, 0, 1, 1), [[((0, 0, .5, 1), [[(rnd(LT), ()), (rnd(LB), ())]]), (rnd(R), (2,))]]))
 
 w = dict(alive)
 w[4] = {"mon": "0", "rect": (.1, .55, .45, .9)}
@@ -159,8 +159,8 @@ check("mons の外の木（窓が見えないデスクトップ）は、その�
 st = place(st0, [R], [1], area=R)
 st, out = S.reconcile(st, {**alive, 1: {"mon": "0", "rect": R}})
 check("here で右へ動かした窓: 元のタイルから消え、右のタイルのスタックに入る", S.view(st, "0")["tiles"][-1]["wins"], [2, 1])
-check("元の lr の左の段は窓がなくなって消える", shape(st["mons"]["0"]),
-      ((0, 0, 1, 1), [[(rnd(LT), (3,)), (rnd(LB), (4,)), (rnd(R), (2, 1))]]))
+check("元の lr の左の段は窓がなくなって消える（分けた段は子の節に残る）", shape(st["mons"]["0"]),
+      ((0, 0, 1, 1), [[((0, 0, .5, 1), [[(rnd(LT), (3,)), (rnd(LB), (4,))]]), (rnd(R), (2, 1))]]))
 
 # 一部だけ重なる領域: 子の節を含む最小の領域にまとめ直す
 st = place(S.empty_state(), C, [1, 2, 3, 4])
@@ -209,6 +209,30 @@ st = place(st, [S.FULL], [2], mon="B")
 st, out = S.reconcile(st, {1: {"mon": "A", "rect": L}, 2: {"mon": "B", "rect": S.FULL}})
 check("別のモニタへ送った窓は元のモニタのタイルから消える", [t["wins"] for t in S.view(st, "A")["tiles"]], [[1], []])
 check("モニタごとに木を持つ", sorted(st["mons"]), ["A", "B"])
+
+# ---- 佐藤さんの手順: 1,1 を置き、左の窓をそのまま使って (1/1),1 を置く
+st = place(S.empty_state(), [L, R], [1, 2], expr="1,1")
+st = place(st, [LT, LB, R], [1, 3, 2], expr="(1/1),1")
+st, _ = S.reconcile(st, {1: {"mon": "0", "rect": LT}, 3: {"mon": "0", "rect": LB}, 2: {"mon": "0", "rect": R}})
+check("1,1 → (1/1),1（左の窓を使い回す）: 1,1 の段の子に、左を分けた段が残る", shape(st["mons"]["0"]),
+      ((0, 0, 1, 1), [[((0, 0, .5, 1), [[(rnd(LT), (1,)), (rnd(LB), (3,))]]), (rnd(R), (2,))]]))
+check("段の名前は 1,1 のまま（左の分け方は子の段）", st["mons"]["0"]["stages"][0]["expr"], "1,1")
+
+# ---- 段の並びを重なり順に合わせる（follow_z）
+st = place(S.empty_state(), [L, R], [1, 2], expr="lr")
+st = place(st, [T1, T2, T3], [3, 4, 5], expr="thirds")
+st, _ = S.reconcile(st, wins_at(st, [(L, [1]), (R, [2]), (T1, [3]), (T2, [4]), (T3, [5])]))
+check("follow_z: 記録の最上段は thirds", [s["expr"] for s in st["mons"]["0"]["stages"]], ["thirds", "lr"])
+z = {3: 0, 4: 1, 5: 2, 2: 3, 1: 4}                            # lr の窓が手前
+check("follow_z: lr の窓が手前なら lr が最上段", [s["expr"] for s in S.follow_z(st, z)["mons"]["0"]["stages"]], ["lr", "thirds"])
+check("follow_z: 元の記録は変えない", [s["expr"] for s in st["mons"]["0"]["stages"]], ["thirds", "lr"])
+check("follow_z: 浮かせた窓は数えない", [s["expr"] for s in S.follow_z(st, z, ignore=[1, 2])["mons"]["0"]["stages"]], ["thirds", "lr"])
+check("follow_z: 手前の窓が同じなら前の順のまま", [s["expr"] for s in S.follow_z(st, {})["mons"]["0"]["stages"]], ["thirds", "lr"])
+st = place(S.empty_state(), [L, R], [1, 2], expr="lr")
+st = place(st, [LT, LB], [3, 4], area=L, expr="h(1,1)")
+st, _ = S.reconcile(st, wins_at(st, [(L, [1]), (R, [2]), (LT, [3]), (LB, [4])]))
+z = {3: 0, 4: 1, 2: 2, 1: 3}
+check("follow_z: 子の節の中も並べ直す", [s["expr"] for s in S.follow_z(st, z)["mons"]["0"]["stages"][0]["cells"][0]["node"]["stages"]], [None, "h(1,1)"])
 
 # ---- 記録がないとき（Shell の再起動のあと）
 st = S.from_inferred("0", [(L, [1]), (R, [2, 7])], expr="lr")

@@ -366,16 +366,16 @@ class StageTiles(list):
     stages = None
 
 
-def stage_stacks(wc, screen=None):
+def stage_stacks(wc, screen=None, floating=()):
     """段の最上段の、見えているタイル（tile_stacks と同じ形。空のタイルは layers が空で top が None、"empty" が True）。
     番号は今までと同じ付け方（名前つきの型と同じ形ならその型の順、ほかは並びの木の順）。shelf は段の外の窓で、番号はその続き。
-    stages は段の木（矩形は絶対座標。win mode が a・i・n・N でたどる）。"""
+    stages は段の木（矩形は絶対座標。win mode が a・i・n・N でたどる）。段の並びは今の窓の重なり順に合わせる（floating の窓は数えない）。"""
     from . import stagerec, stages as S        # 逆向きの依存はないが、D-Bus の記録を読むのは使うときだけ
     from .screen import all_screens
     cfg = load_config()
     screen = screen or default_screen()
     screens = all_screens()
-    state, out, wins, ws = stagerec.current(wc, cfg, screens)
+    state, out, wins, ws = stagerec.current(wc, cfg, screens, floating)
     key = stagerec.mon_key(ws, screen)
     ax, ay, aw, ah = screen.work_area(cfg)
     absr = lambda r: (round(ax + r[0] * aw), round(ay + r[1] * ah), round((r[2] - r[0]) * aw), round((r[3] - r[1]) * ah))
@@ -423,10 +423,10 @@ def stage_stacks(wc, screen=None):
     return res
 
 
-def tile_stacks(wc, screen=None):
+def tile_stacks(wc, screen=None, floating=()):
     """いまの並びの各タイル（段の最上段の、見えているタイル。stage_stacks）。段を求められないときは、今までの逆算（legacy_tile_stacks）。"""
     try:
-        return stage_stacks(wc, screen)
+        return stage_stacks(wc, screen, floating)
     except WinError:
         raise
     except Exception as e:                                     # 段の計算の不具合で、番号の付け方まで使えなくしない

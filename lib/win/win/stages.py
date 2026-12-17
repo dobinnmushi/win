@@ -279,7 +279,8 @@ def reconcile(state, windows, tol=DEFAULT_TOL, keep=(), mons=None):
       閉じた窓     → そのタイルを空にし、段の形は保つ
       動いた窓     → （ドラッグなど、置いた組の知らせがない動き）段の外へ追い出す
       記録にない窓 → 見えているタイルと同じ位置ならそのスタックに入れ、ほかは段の外
-      窓が 1 つも残らない段 → 消す（節の最後の 1 段は、形を残すために消さない）。段が 1 つだけの子の節は、親の段のマスに戻す"""
+      窓が 1 つも残らない段 → 消す（節の最後の 1 段は、形を残すために消さない）。タイル 1 枚の段だけが残った子の節は、親の段のマスに戻す
+      （分けた段が 1 つだけ残った子の節は残す。例: 1,1 の左を (1/1),1 で分け、左の窓をそのまま使ったとき、1,1 の子として (1/1) が残る）"""
     state = copy.deepcopy(state)
     keep = set(keep)
     todo = {m: root for m, root in state["mons"].items() if mons is None or m in mons}
@@ -319,9 +320,10 @@ def _prune(node):
         for c in st["cells"]:
             if "node" in c:
                 _prune(c["node"])
-                if len(c["node"]["stages"]) == 1:          # 段が 1 つだけの子の節は、ただのマスの並びに戻す
-                    cells += c["node"]["stages"][0]["cells"]
-                    continue
+                only = c["node"]["stages"]
+                if len(only) == 1 and len(only[0]["cells"]) == 1 and "tile" in only[0]["cells"][0]:
+                    cells += only[0]["cells"]                # 分けていないタイル 1 枚だけの子の節は、ただのマスに戻す
+                    continue                                 # 分けた段が 1 つ残った節は子として残す（親の段から i でたどれるように）
             cells.append(c)
         st["cells"] = cells
     alive = [st for st in node["stages"] if _stage_wins(st)]
@@ -329,6 +331,38 @@ def _prune(node):
 
 
 # ---------------------------------------------------------------- 段の並び
+
+def _all_wins(stage):
+    out = []
+    for c in stage["cells"]:
+        if "node" in c:
+            for st in c["node"]["stages"]:
+                out += _all_wins(st)
+        else:
+            out += c["wins"]
+    return out
+
+
+def follow_z(state, z, ignore=()):
+    """段の並びを、今の窓の重なり順に合わせた記録（元は変えない）。z は {窓の ID: 重なり順（大きいほど手前）}。
+    各節で、いちばん手前の窓を持つ段を前にする（win mode の外で窓を前に出したら、その窓の段が最上段になる）。
+    同じ手前の段どうし・窓のない段は、前の順を保つ。ignore の窓（Shift 付きの札で浮かせた窓）は数えない。"""
+    state = copy.deepcopy(state)
+    ignore = set(ignore)
+
+    def front(st):
+        return max((z[w] for w in _all_wins(st) if w in z and w not in ignore), default=-1)
+
+    def walk(node):
+        for st in node["stages"]:
+            for c in st["cells"]:
+                if "node" in c:
+                    walk(c["node"])
+        node["stages"].sort(key=lambda st: -front(st))
+    for root in state["mons"].values():
+        walk(root)
+    return state
+
 
 def raise_stage(state, key):
     """段 key を最上段にした記録（入れ子なら、たどる親の段もそれぞれ最上段にする）。ほかの段は前の順を保つ。"""
