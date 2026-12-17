@@ -369,7 +369,7 @@ class StageTiles(list):
 def stage_stacks(wc, screen=None, floating=()):
     """段の最上段の、見えているタイル（tile_stacks と同じ形。空のタイルは layers が空で top が None、"empty" が True）。
     番号は今までと同じ付け方（名前つきの型と同じ形ならその型の順、ほかは並びの木の順）。shelf は段の外の窓で、番号はその続き。
-    stages は段の木（矩形は絶対座標。win mode が a・i・n・N でたどる）。段の並びは今の窓の重なり順に合わせる（floating の窓は数えない）。"""
+    stages は段の一覧（矩形は絶対座標。win mode の z で並べる）。前面の段は今の窓の重なり順に合わせる（floating の窓は数えない）。"""
     from . import stagerec, stages as S        # 逆向きの依存はないが、D-Bus の記録を読むのは使うときだけ
     from .screen import all_screens
     cfg = load_config()
@@ -415,7 +415,7 @@ def stage_stacks(wc, screen=None, floating=()):
         g.update(index=k, top=max(g["layers"], key=lambda w: z[w["id"]])["id"], shelf=True)
     res.shelf = shelf
 
-    def name(st):                                              # 式の分からない段（仮想の段など）は、同じ形の名前つきの型の名前
+    def name(st):                                              # 式の分からない段（逆算した段など）は、同じ形の名前つきの型の名前
         if st["expr"]:
             return st["expr"]
         items = [(k, *c["tile"], k) for k, c in enumerate(st["cells"])]
@@ -428,7 +428,7 @@ def stage_stacks(wc, screen=None, floating=()):
 
     def tree(t):
         return {"rect": absr(t["rect"]), "front": t["front"],
-                "stages": [{"key": st["key"], "expr": name(st), "virtual": st["virtual"], "parent": st["parent"], "wins": st["wins"],
+                "stages": [{"key": st["key"], "expr": name(st), "wins": st["wins"],
                             "cells": [{"tile": absr(c["tile"]), "wins": c["wins"]} for c in st["cells"]]} for st in t["stages"]]}
     res.stages = tree(view["tree"]) if view["tree"] else None
     return res

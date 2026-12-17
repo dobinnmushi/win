@@ -113,8 +113,7 @@ ent.placed([(L, 4)])
 st, out, _w, _ws = stagerec.current(wc, screen.load_config())
 v = stages.view(st, "0:A")
 check("thirds の左に半分を置く: 新しい段は左半分（窓 4）、またいだタイルの残り（空）、右の列（窓 2）", [t["wins"] for t in v["tiles"]], [[4], [], [2]])
-check("左半分の段と thirds は、仮想の 2 列の下の兄弟", [(s["expr"], s["virtual"], s["parent"] is None) for s in v["tree"]["stages"]],
-      [(None, True, True), (None, False, False), ("thirds", False, False)])
+check("段は左半分の段と thirds の 2 つ（使った順）", [s["expr"] for s in v["tree"]["stages"]], [None, "thirds"])
 
 # undo で、記録も動かす前の写しに戻る
 saved = helper.json
@@ -161,14 +160,14 @@ check("最上段: 左半分（窓 4）、またいだ残り（空）、右の列
 check("空のタイルの枠は、タイルそのもの", sts[1]["rect"], (500, 0, 167, 1000))
 ex = appstate.extra_stacks(wc, sts, SCREEN)
 check("段の外の窓（記録のない窓 5）は棚。番号はタイルの続き", [(t["index"], t["top"], t.get("shelf")) for t in ex], [(4, 5, True)])
-check("段の木: 仮想の 2 列の下に、左半分の段と thirds。式のない段は、名前つきの型か、形から求めた式で呼ぶ",
-      [(s["expr"], s["virtual"], len(s["cells"])) for s in sts.stages["stages"]], [("v(2,1)", True, 2), ("v(3,1,2)", False, 3), ("thirds", False, 3)])
-check("段の木の前面は、左半分の段", sts.stages["front"], sts.stages["stages"][1]["key"])
+check("段の一覧: 左半分の段と thirds。式のない段は、名前つきの型か、形から求めた式で呼ぶ",
+      [(s["expr"], len(s["cells"])) for s in sts.stages["stages"]], [("v(3,1,2)", 3), ("thirds", 3)])
+check("段の一覧の前面は、左半分の段", sts.stages["front"], sts.stages["stages"][0]["key"])
 from win import dbus as wdbus  # noqa: E402
 check("@slot:2 は空のタイル（窓なし）、@slot:4 は棚の窓 5", ([w["id"] for w in wdbus.at_windows(wc, "@slot:2")], [w["id"] for w in wdbus.at_windows(wc, "@slot:4")]), ([], [5]))
 
 # 段の切り替え（補助プロセスの stage の依頼）: 後ろの thirds を前面にする
-low = sts.stages["stages"][2]["key"]
+low = sts.stages["stages"][1]["key"]
 check("段を最上段として記録できる", stagerec.raise_stage(low), True)
 for i in (1, 2):                                            # 拡張は切り替えるとき、その段の窓を前面へ出す
     wc.wins[i] = wc.wins.pop(i)

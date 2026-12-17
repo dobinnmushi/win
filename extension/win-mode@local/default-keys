@@ -53,13 +53,8 @@ map [ stack prev
 map } loop group next
 map { loop group prev
 
-# 段（範囲に当てた型。段の木をたどる: a で親へ、i で子へ、n・N で兄弟の中を動き、Enter で切り替える。Esc でやめる。
-# 同じ範囲に重ねた段（lr と thirds など）の親は、その範囲を 1 枚で覆う仮想の段）
-map a stage up          # 親の段へ（一覧は出さず、範囲を青い枠で示す）
-map i stage child       # 子の段へ（兄弟を横に並べて出す）
-map n stage next        # 兄弟の段の、次へ
-map N stage prev        # 兄弟の段の、前へ
-map z stage list        # 段の木の一覧のモード（今の段を中心に、親を上・兄弟を横・子と孫を下に番号つきで並べる。番号でたどり、Enter で切り替える）
+# 段（モニタ全体に当てた型の並び。z の一覧で選び、Enter で切り替える。Esc でやめる）
+map z stage list        # 段の一覧のモード（タイルの数ごとの行に並べる。hjkl で選び、番号 1〜9 は使った順、Enter で切り替える）
 
 # デスクトップ（gt で次、gT で前、3gt でデスクトップ 3。切り替えたらモードを抜ける）
 map gt desktop next

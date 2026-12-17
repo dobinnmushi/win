@@ -22,7 +22,7 @@ import {runBareKeyShortcut} from './barekeys.js';
 import * as Background from 'resource:///org/gnome/shell/ui/background.js';
 import {ensureApps, nativeFlow, quote, routeNative} from './flows.js';
 import {assignHints, gridLayout, monitorInDirection, pickInDirection, stageLayout} from './positions.js';
-import {allStageWindows, ancestors, findStageNode, fitOffset, thumbLayout, treeLayout, inside as rectInside, isShown, nodeStage, nodeTitle, raiseList, relatives, siblings, stageAt, stagePath, stageTiles, stageTree, step} from './stages.js';
+import {allStageWindows, findStage, fitOffset, inside as rectInside, isShown, raiseList, rowsLayout, rowsStep, stageNumbers, stageRows, stageTiles, stageTitle, thumbLayout} from './stages.js';
 
 const SHRINK = 0.95;       // 窓を縮める割合（左上を基準に縮める）
 const LAYER_SCALE = 0.92;  // 画面全体を縮める割合（基準のモニタの中心に向けて。窓や影が、隣のモニタへはみ出さないように）
@@ -344,7 +344,6 @@ export default class WinMode extends Extension {
     _leave() {
         this._token = null;
         this._hints = null;                // 札の部品は root と一緒に壊れる
-        this._stagePick = null;            // 段を選ぶ部品も root と一緒に壊れる
         this._stageList = null;
         this._visual = null;
         if (this._engine) this._engine.visual = false;
@@ -505,10 +504,6 @@ export default class WinMode extends Extension {
     }
 
     _runAction({action, count, reg}) {
-        // 段を選んでいるあいだ: Enter で決め、Esc でやめる。段の動作のほかを打ったら、選ぶのをやめてから、その動作をする
-        if (this._stagePick && action.verb === 'exit') { this._stageDecide(); return; }
-        if (this._stagePick && action.verb === 'cancel') { this._endStagePick(); return; }
-        if (this._stagePick && action.verb !== 'stage') this._endStagePick();
         if (this._visual && action.verb === 'cancel') { this._endVisual(); return; }      // visual mode の Esc は、選ぶのをやめるだけ
         switch (action.verb) {
         case 'focus':
@@ -538,7 +533,7 @@ export default class WinMode extends Extension {
         }
         case 'loop': this._repeatRun(action.args.join(' '), count ?? 1); break;
         case 'stack': this._stackStep(action.args[0] === 'prev' ? -1 : 1, count ?? 1); break;
-        case 'stage': this._stageKey(action.args[0], count ?? 1); break;
+        case 'stage': this._stageKey(action.args[0]); break;
         case 'desktop': this._desktop(action.args[0], count); break;
         case 'help': this._help(); break;
         case 'mark': if (action.args[0] === 'set') this._markSet(reg); else this._markJump(reg); break;
@@ -576,7 +571,7 @@ export default class WinMode extends Extension {
     // ---- 札（f）: 奥の窓（下の段・重なりの奥・棚）も含めた全部の窓を格子に並べて札を付け、その文字で窓を選ぶ ----
     // 札の文字は、格子の中の位置に近いキーボード上のキー（positions.js の assignHints）。Shift 付きで打つと、onPick の 2 つ目が真になる。
 
-    // 格子に並べる窓: 最上段のタイル（番号順。重なりは手前から）→ 下の段（段の木の順）→ 棚。[{id, key}]（key はその窓のいる段。棚は null）
+    // 格子に並べる窓: 最上段のタイル（番号順。重なりは手前から）→ 下の段（使った順）→ 棚。[{id, key}]（key はその窓のいる段。棚は null）
     _gridItems() {
         const seen = new Set(), out = [];
         const add = (id, key) => { if (!seen.has(id) && this._actors && this._actors.has(id)) { seen.add(id); out.push({id, key}); } };
@@ -636,9 +631,9 @@ export default class WinMode extends Extension {
             return;
         }
         const it = allStageWindows(this._data && this._data.stages).find(x => x.id === id);
-        const path = it ? stagePath(this._data.stages, it.key) : [];
-        if (!path.length) { this._goToWindow(id); return; }
-        this._switchStage(path[path.length - 1].stage, id);
+        const st = it ? findStage(this._data.stages, it.key) : null;
+        if (!st) { this._goToWindow(id); return; }
+        this._switchStage(st, id);
     }
 
     _showHintState() {
@@ -888,70 +883,18 @@ export default class WinMode extends Extension {
         }
     }
 
-    // ---- 段（a 親へ・i 子へ・n N 兄弟の中で・Enter 切り替える・Esc やめる） ----
-    // カーソルは段の木（stages.js の stageTree）の節に乗る。段はどれもモニタ全体を分けた並びで、親は、その段が細分している段
-    // （細分する段が 2 つ以上あれば、後に使ったほう）。どちらの細分でもない 2 つの段の上には、共通の粗い分け方の仮想の親がある。
-    // a は一意の親へ移るだけで、一覧は出さない（範囲を青い枠で示し、上に今の節の 1 行を出す）。i・n・N のあいだは、
-    // 根からの親を縦に、カーソルの兄弟を横に並べて出す。Enter でカーソルの段に切り替える（窓を前面に出すだけで、動かさない）。
+    // ---- 段（z の一覧で選んで、Enter で切り替える） ----
 
-    // 始まりの節: 前面の段
-    _stageStart() {
-        const root = stageTree(this._data && this._data.stages);
-        if (!root) { this._notify('段の記録がありません'); return null; }
-        const t = this._tiles && this._tiles[this._sel];
-        if (!t || t.shelf) { this._notify('段のタイルが選ばれていません'); return null; }
-        const s = stageAt(root, t.tile || t.real);
-        if (!s) this._notify('選んでいるタイルが、段の中にありません');
-        return s;
+    _stageKey(arg) {
+        if (arg === 'list') { this._openStageList(); return; }
+        this._notify(`知らない段の動作です: ${arg}`);
     }
 
-    _stageKey(arg, count) {
-        if (arg === 'list') {
-            if (this._stagePick) this._endStagePick();
-            this._openStageList();
-            return;
-        }
-        if (!['up', 'child', 'next', 'prev'].includes(arg)) { this._notify(`知らない段の動作です: ${arg}`); return; }
-        let p = this._stagePick;
-        const fresh = !p;
-        if (!p) {
-            const s = this._stageStart();
-            if (!s) return;
-            p = this._stagePick = {cur: s, list: false};
-        }
-        let moved = 0;
-        if (arg === 'up') {
-            for (; count > 0 && p.cur.parent; count--, moved++) p.cur = p.cur.parent;
-            if (!moved) this._notify('これより上の段はありません');
-            p.list = false;
-        } else if (arg === 'child') {
-            for (; count > 0 && p.cur.children.length; count--, moved++) p.cur = p.cur.children[0];
-            if (!moved) this._notify('この段の中に、子の段はありません');
-            p.list = true;
-        } else {
-            const sib = siblings(p.cur);
-            if (sib.length < 2) this._notify('兄弟の段はありません');
-            else { p.cur = sib[step(sib.indexOf(p.cur), (arg === 'next' ? 1 : -1) * count, sib.length)]; moved = 1; }
-            p.list = true;
-        }
-        if (fresh && !moved) { this._endStagePick(); return; }
-        this._showStagePick();
-    }
-
-    // 段の木の節の 1 項目: 印（▶ か番号）・その段の縮図・短い名前
-    _nodeItem(n, mark, active, z, note = '') {
-        const item = new St.BoxLayout({style_class: 'winmode-stagerow' + (active ? ' active' : '')});
-        item.add_child(new St.Label({style_class: 'winmode-stagerow-mark', text: mark, y_align: Clutter.ActorAlign.CENTER}));
-        item.add_child(this._stageThumb(n, z));
-        item.add_child(new St.Label({style_class: 'winmode-stagerow-title', text: nodeTitle(n) + note, y_align: Clutter.ActorAlign.CENTER}));
-        return item;
-    }
-
-    // 節の縮図: モニタ全体を小さく描き、節の範囲を青い枠で、その段のタイルを並びのとおりに描いて、各タイルに手前の窓のアイコンを置く
-    // （空のタイルは点線の枠だけ。小さすぎるタイルはアイコンを省く）。青い枠は、その段が親から変えた範囲（根はモニタ全体）。
-    _stageThumb(n, z) {
-        const st = nodeStage(n);
-        const L = thumbLayout(st ? stageTiles(st) : [], n.rect, this._mon, THUMB);
+    // 段の縮図: モニタ全体を小さく描き、その段のタイルを並びのとおりに描いて、各タイルに手前の窓のアイコンを置く
+    // （空のタイルは点線の枠だけ。小さすぎるタイルはアイコンを省く）
+    _stageThumb(st, z) {
+        const m = this._mon;
+        const L = thumbLayout(stageTiles(st), [m.x, m.y, m.width, m.height], this._mon, THUMB);
         const box = new St.Widget({style_class: 'winmode-thumb', width: L.width, height: L.height});
         for (const t of L.tiles) {
             const [x, y, w, h] = t.thumb;
@@ -966,54 +909,7 @@ export default class WinMode extends Extension {
             }
             box.add_child(cell);
         }
-        const [rx, ry, rw, rh] = L.range;                   // 範囲の枠は、タイルの上に重ねる
-        box.add_child(new St.Widget({style_class: 'winmode-thumb-range', x: rx, y: ry, width: rw, height: rh}));
         return box;
-    }
-
-    // 出しきれなかった側の次の節を、薄く半分だけ見切れさせた項目（続きがあることを示す）。
-    // side が 'up' なら下半分だけ（上の行で、上に続きがある）、'right' なら左半分だけ（行の右端で、右に続きがある）
-    _peekItem(n, z, side) {
-        const inner = this._nodeItem(n, ' ', false, z);
-        const [, w] = inner.get_preferred_width(-1), [, h] = inner.get_preferred_height(-1);
-        const clip = new St.Widget({style_class: 'winmode-stagepeek', clip_to_allocation: true, opacity: 110,
-            width: side === 'right' ? Math.round(w / 2) : w, height: side === 'up' ? Math.round(h / 2) : h});
-        clip.add_child(inner);
-        inner.set_position(0, side === 'up' ? -Math.round(h / 2) : 0);
-        return clip;
-    }
-
-    // 節の項目を横に並べた 1 行（間に区切りを入れたいところは null）
-    _nodeRow(items) {
-        const row = new St.BoxLayout({style_class: 'winmode-stagetree-row'});
-        for (const it of items) row.add_child(it || new St.Label({style_class: 'winmode-stagetree-sep', text: '│'}));
-        return row;
-    }
-
-    // カーソルの範囲を青い枠で示す。i・n・N のあいだは、根からの親（縦）とカーソルの兄弟（横）を出す。a のあとは、今の節の 1 行だけ
-    _showStagePick() {
-        const p = this._stagePick;
-        if (!p) return;
-        this._clearStagePick();
-        const z = new Map([...global.get_window_actors()].map((a, k) => [a.meta_window.get_id(), k]));
-        const d = this._toDrawn ? this._toDrawn(p.cur.rect) : p.cur.rect;
-        p.rangeActor = new St.Widget({style_class: 'winmode-range', x: d[0], y: d[1], width: d[2], height: d[3]});
-        this._layer.add_child(p.rangeActor);
-        const box = p.listActor = new St.BoxLayout({style_class: 'winmode-stagelist', vertical: true});
-        const m = this._mon;
-        if (p.list) {
-            const room = Math.max(1, Math.floor((m.height - 200) / (Math.round(THUMB * m.height / m.width) + 22)) - 2);
-            let anc = ancestors(p.cur);
-            if (anc.length > room) { box.add_child(this._nodeRow([this._peekItem(anc[anc.length - room - 1], z, 'up')])); anc = anc.slice(-room); }
-            for (const a of anc) box.add_child(this._nodeRow([this._nodeItem(a, ' ', false, z)]));
-            box.add_child(this._nodeRow(siblings(p.cur).map(n => this._nodeItem(n, n === p.cur ? '▶' : ' ', n === p.cur, z, n.kind === 'stage' && isShown(this._data && this._data.stages, n.stage.key) ? '  いま' : ''))));
-        } else {
-            box.add_child(this._nodeRow([this._nodeItem(p.cur, '▶', true, z)]));
-        }
-        box.add_child(new St.Label({style_class: 'winmode-stagelist-hint', text: 'a 親へ   i 子へ   n N 兄弟を選ぶ   Enter 切り替える   Esc やめる'}));
-        this._layer.add_child(box);
-        const [, w] = box.get_preferred_width(-1), [, h] = box.get_preferred_height(-1);
-        box.set_position(Math.round(m.x + (m.width - w) / 2), Math.round(p.list ? m.y + Math.max(20, (m.height - h) / 2) : m.y + 40));
     }
 
     // 段の一覧の 1 タイル: 手前の窓のアプリのアイコン（空のタイルは空の四角）
@@ -1023,27 +919,6 @@ export default class WinMode extends Extension {
         const id = ids.reduce((a, b) => ((z.get(b) ?? -1) > (z.get(a) ?? -1) ? b : a));
         const app = Shell.WindowTracker.get_default().get_window_app(this._actors.get(id).meta_window);
         return app ? app.create_icon_texture(size) : new St.Icon({icon_name: 'application-x-executable', icon_size: size});
-    }
-
-    _clearStagePick() {
-        const p = this._stagePick;
-        if (!p) return;
-        if (p.rangeActor) p.rangeActor.destroy();
-        if (p.listActor) p.listActor.destroy();
-        p.rangeActor = p.listActor = null;
-    }
-
-    _endStagePick() {
-        this._clearStagePick();
-        this._stagePick = null;
-    }
-
-    // Enter: カーソルの節の段に切り替える。もう前面の段なら、何もしない
-    _stageDecide() {
-        const p = this._stagePick;
-        this._endStagePick();
-        const st = p && nodeStage(p.cur);
-        if (st && !isShown(this._data && this._data.stages, st.key)) this._switchStage(st);
     }
 
     // 段の切り替え: その段の各タイルの手前の窓を前面に出す。窓の位置は変えない（段はモニタ全体の並びなので、その段だけで画面がそろう）。
@@ -1165,16 +1040,20 @@ export default class WinMode extends Extension {
         return `${m[1]}${m[2]} --area ${a.join(',')}${line.slice(m[0].length)}`;
     }
 
-    // ---- 段の一覧のモード（z）: 今の段を中心にした段の木の形を、番号つきで見せる ----
-    // 親を上に縦に、中心とその兄弟を横に、子と孫を下に（孫は子の枝ごとに区切って横に）並べる。
-    // 番号を押すとその節が新しい中心になり、Enter で中心の段に切り替える。Esc（または z）でやめる。
+    // ---- 段の一覧のモード（z）: 段をタイルの数ごとの行に並べる ----
+    // 行はタイルの少ない段から多い段へ（上から下）、行の中は型の形だけで決まる固定の順（stages.js の stageRows）。
+    // カーソルは前面の段から始まり、hjkl（と矢印キー）で動く。番号 1〜9（使った順）でその段へ飛ぶ。
+    // Enter でカーソルの段に切り替え、Esc（または z）でやめる。段どうしに親子はない。
 
     _openStageList() {
-        const root = stageTree(this._data && this._data.stages);
-        if (!root) { this._notify('段の記録がありません'); return; }
-        const t = this._tiles && this._tiles[this._sel];
-        const cur = (t && !t.shelf && stageAt(root, t.tile || t.real)) || findStageNode(root, root.front) || root;
-        this._stageList = {cur};
+        const tree = this._data && this._data.stages;
+        const rows = stageRows(tree);
+        if (!rows.length) { this._notify('段の記録がありません'); return; }
+        const m = this._mon;
+        const NW = THUMB + 2 * NODE_PAD, NH = Math.round(THUMB * m.height / m.width) + 2 * NODE_PAD + NODE_LABEL;
+        const lay = rowsLayout(rows, {w: NW, h: NH, gapX: 16, gapY: 20});
+        const cur = lay.items.find(it => isShown(tree, it.stage.key)) || lay.items[0];
+        this._stageList = {tree, lay, cur, nums: stageNumbers(tree), size: [NW, NH]};
         this._showStageList();
     }
 
@@ -1182,15 +1061,23 @@ export default class WinMode extends Extension {
         const L = this._stageList;
         if (name === 'Escape' || name === 'z') { this._closeStageList(); return; }
         if (name === 'Return') {
-            const st = nodeStage(L.cur);
+            const st = L.cur.stage;
             this._closeStageList();
-            if (st && !isShown(this._data && this._data.stages, st.key)) this._switchStage(st);
+            if (!isShown(L.tree, st.key)) this._switchStage(st);
+            return;
+        }
+        const dir = {h: 'left', Left: 'left', j: 'down', Down: 'down', k: 'up', Up: 'up', l: 'right', Right: 'right'}[name];
+        if (dir) {
+            const next = rowsStep(L.lay.items, L.cur, dir);
+            if (next === L.cur) return;
+            L.cur = next;
+            this._showStageList();
             return;
         }
         if (!/^[1-9]$/.test(name)) return;
-        const hit = (L.entries || []).find(e => e.num === Number(name));
+        const hit = L.lay.items.find(it => L.nums.get(it.stage.key) === Number(name));
         if (!hit) { this._notify(`番号 ${name} の段はありません`); return; }
-        L.cur = hit.node;
+        L.cur = hit;
         this._showStageList();
     }
 
@@ -1200,39 +1087,27 @@ export default class WinMode extends Extension {
         if (L && L.actors) L.actors.forEach(a => a.destroy());
     }
 
-    // 段の一覧（z）: 中心の節（L.cur）を含む木全体を、根を上にした木の図で出す。各節は縮図と名前の箱で、親と子を線で結ぶ。
-    // 番号 1〜9 は中心に近い節から（relatives の順）。番号のない遠い節も薄く描く。図が画面に収まらないときは、中心の節が
-    // 真ん中に来るようずらし、はみ出した節は枠の端で見切れさせる（続きがあることがわかる）。見出し（親・子など）は付けない。
+    // 各段は縮図と名前の箱。カーソルの段は青い背景、前面の段には「いま」、使った順の番号 1〜9 を名前の前に付ける。
+    // 並びが画面に収まらないときは、カーソルの段が真ん中に来るようずらし、はみ出した段は枠の端で見切れさせる。
     _showStageList() {
         const L = this._stageList;
         if (L.actors) L.actors.forEach(a => a.destroy());
-        const rel = relatives(L.cur);
-        const nums = new Map([...rel.parents, ...rel.siblings, ...rel.children, ...rel.grand.flat()].map(e => [e.node, e.num]));
         const z = new Map([...global.get_window_actors()].map((a, k) => [a.meta_window.get_id(), k]));
-        const d = this._toDrawn ? this._toDrawn(L.cur.rect) : L.cur.rect;
-        const range = new St.Widget({style_class: 'winmode-range', x: d[0], y: d[1], width: d[2], height: d[3]});
-        let root = L.cur;
-        while (root.parent) root = root.parent;
-        const m = this._mon;
-        const NW = THUMB + 2 * NODE_PAD, NH = Math.round(THUMB * m.height / m.width) + 2 * NODE_PAD + NODE_LABEL;
-        const T = treeLayout(root, {w: NW, h: NH, gapX: 20, gapY: 32});
-        const vw = Math.min(T.width, m.width - 80), vh = Math.min(T.height, m.height - 120);
-        const me = T.items.find(it => it.node === L.cur) || T.items[0];
-        const [ox, oy] = fitOffset([T.width, T.height], [me.x + NW / 2, me.y + NH / 2], [vw, vh]);
+        const m = this._mon, [NW, NH] = L.size, lay = L.lay;
+        const vw = Math.min(lay.width, m.width - 80), vh = Math.min(lay.height, m.height - 120);
+        const [ox, oy] = fitOffset([lay.width, lay.height], [L.cur.x + NW / 2, L.cur.y + NH / 2], [vw, vh]);
         const box = new St.BoxLayout({style_class: 'winmode-stagelist', vertical: true});
-        const view = new St.Widget({style_class: 'winmode-stagetree', clip_to_allocation: true, width: vw, height: vh});
-        const inner = new St.Widget({x: ox, y: oy, width: T.width, height: T.height});
-        for (const [x, y, w, h] of T.edges) inner.add_child(new St.Widget({style_class: 'winmode-stagetree-edge', x, y, width: w, height: h}));
-        const front = this._data && this._data.stages;
-        for (const it of T.items) {
-            const n = it.node, num = n === L.cur ? 0 : nums.get(n);
-            const node = new St.BoxLayout({style_class: 'winmode-stagenode' + (num === 0 ? ' active' : '') + (num === undefined ? ' far' : ''),
+        const view = new St.Widget({style_class: 'winmode-stagegrid', clip_to_allocation: true, width: vw, height: vh});
+        const inner = new St.Widget({x: ox, y: oy, width: lay.width, height: lay.height});
+        for (const it of lay.items) {
+            const st = it.stage, num = L.nums.get(st.key);
+            const node = new St.BoxLayout({style_class: 'winmode-stagenode' + (it === L.cur ? ' active' : ''),
                 vertical: true, x: it.x, y: it.y, width: NW, height: NH});
-            node.add_child(this._stageThumb(n, z));
+            node.add_child(this._stageThumb(st, z));
             const row = new St.BoxLayout({style_class: 'winmode-stagenode-row'});
-            row.add_child(new St.Label({style_class: 'winmode-stagerow-mark', text: num === 0 ? '▶' : num ? `${num}` : ''}));
+            row.add_child(new St.Label({style_class: 'winmode-stagerow-mark', text: num ? `${num}` : ''}));
             const title = new St.Label({style_class: 'winmode-stagenode-title', x_expand: true,
-                text: nodeTitle(n) + (isShown(front, n.stage.key) ? '  いま' : '')});
+                text: stageTitle(st) + (isShown(L.tree, st.key) ? '  いま' : '')});
             title.clutter_text.set_ellipsize(Pango.EllipsizeMode.END);
             row.add_child(title);
             node.add_child(row);
@@ -1240,14 +1115,12 @@ export default class WinMode extends Extension {
         }
         view.add_child(inner);
         box.add_child(view);
-        box.add_child(new St.Label({style_class: 'winmode-stagelist-hint', text: '1〜9 その段を中心に   Enter 中心の段に切り替える   Esc やめる'}));
-        this._layer.add_child(range);
+        box.add_child(new St.Label({style_class: 'winmode-stagelist-hint', text: 'hjkl 選ぶ   1〜9 その段へ   Enter 切り替える   Esc やめる'}));
         this._layer.add_child(box);
         const [, w] = box.get_preferred_width(-1), [, h] = box.get_preferred_height(-1);
         box.set_position(Math.round(m.x + Math.max(20, (m.width - w) / 2)), Math.round(m.y + Math.max(20, (m.height - h) / 2)));
-        L.actors = [range, box];
-        L.view = {layout: T, offset: [ox, oy], size: [vw, vh]};
-        L.entries = [...rel.parents, ...rel.siblings, ...rel.children, ...rel.grand.flat()].filter(e => e.num > 0);
+        L.actors = [box];
+        L.view = {offset: [ox, oy], size: [vw, vh]};
     }
 
     // ---- スタック（重なった窓）の層の切り替え: Python を介さず、その場で ----
@@ -1481,7 +1354,6 @@ export default class WinMode extends Extension {
 
     _draw(data) {
         if (this._hints) this._hints = null;              // 札は描き直しで消える（窓が動いたら、札を打ち直す）
-        this._stagePick = null;                          // 段を選ぶ部品も消える（木が変わっているかもしれないので、選び直す）
         this._stageList = null;
         if (this._pendingLabel && !this._engine?.active) this._pendingLabel.visible = false;
         this._layer.destroy_all_children();

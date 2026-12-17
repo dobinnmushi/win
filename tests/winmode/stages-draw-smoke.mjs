@@ -97,88 +97,20 @@ const data = {
   console.log('ok 棚がなければ位置のまま・閉じた窓のタイルは空');
 }
 
-{ // 段を選ぶ: a で仮想の親へ、i で子へ、n で兄弟へ、Enter で切り替える（窓を前面に出し、補助プロセスに知らせ、取り直す）
+{ // z: 段の一覧のモード。タイルの数ごとの行に並べ、hjkl・番号で選び、Enter で切り替える。Esc・z はやめるだけ
   frames[7] = [0, 0, 640, 1080]; frames[8] = [640, 0, 1280, 1080];
   order = [7, 8, 1, 2, 3, 5];
   const raised = [], asked = [];
   const base = global.get_window_actors;
   global.get_window_actors = () => order.map(id => { const a = actor(id); a.meta_window.raise = () => raised.push(id);
                                                     a.meta_window.activate = () => raised.push(`act${id}`); return a; });
-  const w = fresh();
-  w._helper = {request: async r => { asked.push(r); return {ok: true}; }};
-  let refreshed = 0;
-  w._refreshNow = async () => { refreshed++; };
-  // 前面の段 s2（3 列）と s1（1:2 の 2 列）は、どちらも他の細分ではないので、仮想の画面全体の下の兄弟
-  const tree = {rect: [0, 0, 1920, 1080], front: 's2', stages: [
-    {key: 'v:full', expr: null, virtual: true, parent: null, wins: [], cells: [{tile: [0, 0, 1920, 1080], wins: []}]},
-    {key: 's2', expr: null, virtual: false, parent: 'v:full', wins: [1, 2, 3], cells: [{tile: [0, 0, 960, 1080], wins: [1]}, {tile: [960, 0, 480, 1080], wins: [2, 3]},
-                                                   {tile: [1440, 0, 480, 1080], wins: []}]},
-    {key: 's1', expr: 'v(1,2)', virtual: false, parent: 'v:full', wins: [7, 8], cells: [{tile: [0, 0, 640, 1080], wins: [7]}, {tile: [640, 0, 1280, 1080], wins: [8]}]},
-  ]};
-  w._draw({...data, extras: [], stages: tree});
-  raised.length = 0;                                  // 描いたときに前面の窓を選んだ分は数えない
-  const act = (verb, arg) => w._runAction({action: {verb, args: arg ? [arg] : []}, count: null});
-  const kids = x => x.children.filter(c => typeof c.style_class === 'string');
-  const list = () => w._layer.children.filter(x => x.style_class === 'winmode-stagelist' && !x.destroyed).pop();
-  act('stage', 'up');
-  assert.deepEqual([w._stagePick.cur.stage.key, w._stagePick.list], ['v:full', false], 'a は一意の親（仮想の画面全体）へ移るだけ');
-  assert.equal(kids(list()).length, 2, 'a のあとは今の節の 1 行と案内だけ（選ぶ一覧は出さない）');
-  act('stage', 'up');
-  assert.equal(w._stagePick.cur.stage.key, 'v:full', '根より上はない');
-  act('stage', 'child');
-  assert.deepEqual([w._stagePick.cur.stage.key, w._stagePick.list], ['s2', true], 'i で最初の子へ');
-  const rowsNow = kids(list());
-  assert.equal(rowsNow.length, 3, '親の行・兄弟の行・案内');
-  assert.equal(kids(rowsNow[1]).length, 2, '兄弟（s2 と v(1,2)）は横に並ぶ');
-  act('stage', 'next');
-  assert.equal(w._stagePick.cur.stage.key, 's1', 'n で兄弟の v(1,2) へ');
-  act('exit');
-  await new Promise(r => setTimeout(r, 0));
-  assert.equal(w._stagePick, null);
-  assert.deepEqual(raised, [7, 8, 'act7'], 'v(1,2) の窓を前面に出し、選んでいた位置（左）の窓を前面の窓に');
-  assert.deepEqual(asked, [{op: 'stage', key: 's1'}]);
-  assert.equal(refreshed, 1);
-  // Esc は選ぶのをやめるだけ（モードは抜けない）。ほかの動作を打つと、やめてからその動作
-  act('stage', 'up');
-  let left = false;
-  w._leave = () => { left = true; };
-  act('cancel');
-  assert.equal(w._stagePick, null);
-  assert.equal(left, false);
-  act('stage', 'up');
-  act('focus', 'right');
-  assert.equal(w._stagePick, null);
-  assert.equal(w._sel, 1);
-  // a の前の n は、今の段から始めて兄弟を選ぶ。前面の段で Enter しても、何もしない
-  asked.length = 0;
-  act('stage', 'next');
-  assert.equal(w._stagePick.cur.stage.key, 's1');
-  act('stage', 'prev');
-  act('exit');
-  await new Promise(r => setTimeout(r, 0));
-  assert.deepEqual(asked, [], 's2 はもう前面の段');
-  // 窓のいない仮想の画面全体で Enter しても、切り替えない（知らせるだけ）
-  act('stage', 'up');
-  act('exit');
-  await new Promise(r => setTimeout(r, 0));
-  assert.deepEqual(asked, [], '窓のない段には切り替えない');
-  global.get_window_actors = base;
-  console.log('ok 段を選んで切り替える');
-}
-
-{ // z: 段の一覧のモード。番号でたどり（中心が変わる）、Enter で中心の段に切り替える。Esc はやめるだけ
-  order = [7, 8, 1, 2, 3, 5];
-  const raised = [], asked = [];
-  const base = global.get_window_actors;
-  global.get_window_actors = () => order.map(id => { const a = actor(id); a.meta_window.raise = () => raised.push(id);
-                                                    a.meta_window.activate = () => raised.push(`act${id}`); return a; });
-  // s3（3 列）は s2（左 3/4 と右 1/4）の細分で、その子。s2 と lr（s1）は、仮想の画面全体の下の兄弟。右の列の窓 3 は s2 と s3 で共有
+  // 使った順（新しい順）: s3（3 列、前面）・s2（左 3/4 と右 1/4）・s1（lr）・s4（1/1）。右の列の窓 3 は s2 と s3 で共有
   const tree = {rect: [0, 0, 1920, 1080], front: 's3', stages: [
-    {key: 'v:full', expr: null, virtual: true, parent: null, wins: [], cells: [{tile: [0, 0, 1920, 1080], wins: []}]},
-    {key: 's2', expr: null, virtual: false, parent: 'v:full', wins: [3], cells: [{tile: [0, 0, 1440, 1080], wins: []}, {tile: [1440, 0, 480, 1080], wins: [3]}]},
-    {key: 's3', expr: null, virtual: false, parent: 's2', wins: [1, 2, 3], cells: [{tile: [0, 0, 960, 1080], wins: [1]}, {tile: [960, 0, 480, 1080], wins: [2]},
-                                                                                 {tile: [1440, 0, 480, 1080], wins: [3]}]},
-    {key: 's1', expr: 'lr', virtual: false, parent: 'v:full', wins: [7, 8], cells: [{tile: [0, 0, 960, 1080], wins: [7]}, {tile: [960, 0, 960, 1080], wins: [8]}]},
+    {key: 's3', expr: null, wins: [1, 2, 3], cells: [{tile: [0, 0, 960, 1080], wins: [1]}, {tile: [960, 0, 480, 1080], wins: [2]},
+                                                     {tile: [1440, 0, 480, 1080], wins: [3]}]},
+    {key: 's2', expr: null, wins: [3], cells: [{tile: [0, 0, 1440, 1080], wins: []}, {tile: [1440, 0, 480, 1080], wins: [3]}]},
+    {key: 's1', expr: 'lr', wins: [7, 8], cells: [{tile: [0, 0, 960, 1080], wins: [7]}, {tile: [960, 0, 960, 1080], wins: [8]}]},
+    {key: 's4', expr: '1/1', wins: [5], cells: [{tile: [0, 0, 1920, 540], wins: [5]}, {tile: [0, 540, 1920, 540], wins: []}]},
   ]};
   const w = fresh();
   w._helper = {request: async r => { asked.push(r); return {ok: true}; }};
@@ -190,59 +122,68 @@ const data = {
            extras: [], focus: 1, stages: tree});
   raised.length = 0;
   w._runAction({action: {verb: 'stage', args: ['list']}, count: null});
-  const nm = n => n.stage.key;
-  const ents = () => w._stageList.entries.map(e => [nm(e.node), e.num]);
-  assert.equal(nm(w._stageList.cur), 's3', '前面の段が中心');
-  assert.deepEqual(ents(), [['v:full', 2], ['s2', 1]], '親は外側から並べ、近い親から番号');
-  w._stageListKey('1');
-  assert.equal(nm(w._stageList.cur), 's2', '番号で中心が変わる');
-  assert.deepEqual(ents(), [['v:full', 1], ['s1', 2], ['s3', 3]], '親 → 兄弟（lr）→ 子（s3）');
-  const box = w._layer.children.filter(x => x.style_class === 'winmode-stagelist' && !x.destroyed).pop();
-  const all = [];
-  const walk = x => { all.push(x); (x.children || []).forEach(walk); };
+  const cur = () => w._stageList.cur.stage.key;
+  assert.equal(cur(), 's3', 'カーソルは前面の段から');
   const sc = x => (typeof x.style_class === 'string' ? x.style_class : '');
-  walk(box);
-  assert.ok(!all.some(x => sc(x).startsWith('winmode-stagelist-head')), '親・子などの見出しは付けない');
-  const nodes = all.filter(x => sc(x).startsWith('winmode-stagenode') && x.vertical);
+  const nodesNow = () => {
+    const box = w._layer.children.filter(x => x.style_class === 'winmode-stagelist' && !x.destroyed).pop();
+    const all = [];
+    const walk = x => { all.push(x); (x.children || []).forEach(walk); };
+    walk(box);
+    return {all, nodes: all.filter(x => sc(x).startsWith('winmode-stagenode') && x.vertical)};
+  };
+  let {all, nodes} = nodesNow();
   const title = x => x.children[1].children[1].text, mark = x => x.children[1].children[0].text;
-  assert.deepEqual(nodes.map(title), ['1 タイル（仮想）', '2 タイル', '3 タイル  いま', 'lr'], '木の全体を根から描き、いまの段に「いま」');
-  assert.equal(nodes.length, 4, '木の節は 4 つ（仮想の根・s2・s3・lr）');
-  const [nRoot, nS2, nS3, nS1] = nodes;
-  assert.deepEqual(nodes.map(mark), ['1', '▶', '3', '2'], '中心は ▶、ほかは番号');
-  assert.ok(nS2.style_class.includes('active') && !nS1.style_class.includes('active'), '中心の節を強調');
-  assert.ok(nS3.y > nS2.y && nS3.x === nS2.x, '子 s3 は s2 の真下');
-  assert.ok(nS2.y === nS1.y && nS1.x > nS2.x, '兄弟（s2 と lr）は同じ高さで横に並ぶ');
-  assert.ok(nRoot.y < nS2.y && nRoot.x === Math.round((nS2.x + nS1.x) / 2), '根は上で、子の真ん中');
-  const edges = all.filter(x => x.style_class === 'winmode-stagetree-edge');
-  assert.equal(edges.length, 6, '線: 根から 2 つの子へ（下・横・下 2 本）、s2 から s3 へ（下 2 本）');
+  assert.deepEqual(nodes.map(title), ['lr', '2 タイル', '1/1', '3 タイル  いま'], '2 タイルの行（形の順: lr・左 3/4・1/1）、その下に 3 タイルの行。前面の段に「いま」');
+  assert.deepEqual(nodes.map(mark), ['3', '2', '4', '1'], '番号は使った順');
+  const [nLr, nS2, n11, nS3] = nodes;
+  assert.ok(nLr.y === nS2.y && nS2.y === n11.y && nLr.x < nS2.x && nS2.x < n11.x, '同じ行は同じ高さで横に並ぶ');
+  assert.ok(nS3.y > nS2.y && nS3.x === nS2.x, '1 つだけの行は真ん中');
+  assert.ok(nS3.style_class.includes('active') && !nS2.style_class.includes('active'), 'カーソルの段を強調');
+  assert.ok(!all.some(x => x.style_class === 'winmode-stagetree-edge'), '線は引かない');
   const thumbs = all.filter(x => x.style_class === 'winmode-thumb');
-  assert.equal(thumbs.length, 4, '各節に縮図');
+  assert.equal(thumbs.length, 4, '各段に縮図');
   const cells = th => th.children.filter(c => String(c.style_class).startsWith('winmode-thumb-tile'));
-  const center = thumbs[1];
-  assert.deepEqual([center.width, center.height], [120, 68], '縮図はモニタの縦横比');
-  assert.deepEqual(cells(center).map(c => [c.x, c.width]), [[1, 88], [91, 28]], '中心 s2: 左 3/4 と右 1/4 を並びのとおりに');
-  assert.deepEqual(cells(center).map(c => c.children.length), [0, 1], '窓のいるタイルにはアイコン、空のタイルにはない');
-  const rng = center.children.find(c => c.style_class === 'winmode-thumb-range');
-  assert.deepEqual([rng.x, rng.width], [0, 120], '範囲の枠（中心はモニタ全体）');
-  const child = thumbs[2];
-  assert.deepEqual([child.children.find(c => c.style_class === 'winmode-thumb-range').width], [90], '子 s3 は、親から変えた左 3/4 の範囲の枠');
-  assert.deepEqual(cells(child).map(c => [c.x, c.width]), [[1, 58], [61, 28], [91, 28]], '子 s3 の 3 列');
+  assert.deepEqual([thumbs[1].width, thumbs[1].height], [120, 68], '縮図はモニタの縦横比');
+  assert.deepEqual(cells(thumbs[1]).map(c => [c.x, c.width]), [[1, 88], [91, 28]], 's2: 左 3/4 と右 1/4 を並びのとおりに');
+  assert.deepEqual(cells(thumbs[1]).map(c => c.children.length), [0, 1], '窓のいるタイルにはアイコン、空のタイルにはない');
+  assert.ok(!all.some(x => x.style_class === 'winmode-thumb-range'), '範囲の枠は描かない（段はどれもモニタ全体）');
+  w._stageListKey('k');
+  assert.equal(cur(), 's2', 'k で上の行の、横がいちばん近い段へ');
+  w._stageListKey('h');
+  assert.equal(cur(), 's1', 'h で左へ');
+  w._stageListKey('h');
+  assert.equal(cur(), 's1', '左端で止まる');
+  w._stageListKey('Right'); w._stageListKey('Right');
+  assert.equal(cur(), 's4', '矢印キーでも動く');
+  w._stageListKey('j');
+  assert.equal(cur(), 's3', 'j で下の行へ');
+  assert.ok(nodesNow().nodes[3].style_class.includes('active'), '描き直してカーソルを示す');
   w._stageListKey('9');
-  assert.equal(nm(w._stageList.cur), 's2', 'ない番号は知らせるだけ');
-  w._stageListKey('2');
+  assert.equal(cur(), 's3', 'ない番号は知らせるだけ');
+  w._stageListKey('3');
+  assert.equal(cur(), 's1', '番号でその段へ');
   w._stageListKey('Return');
   await new Promise(r => setTimeout(r, 0));
   assert.equal(w._stageList, null);
-  assert.deepEqual(asked, [{op: 'stage', key: 's1'}], 'Enter で中心の段（lr）に切り替える');
+  assert.deepEqual(asked, [{op: 'stage', key: 's1'}], 'Enter でカーソルの段（lr）に切り替える');
   assert.ok(raised.includes(7) && raised.includes(8));
   asked.length = 0;
   w._runAction({action: {verb: 'stage', args: ['list']}, count: null});
-  w._stageListKey('Escape');
-  assert.equal(w._stageList, null);
+  w._stageListKey('Return');
+  await new Promise(r => setTimeout(r, 0));
+  assert.deepEqual(asked, [], '前面の段で Enter しても何もしない');
+  for (const key of ['Escape', 'z']) {
+    w._runAction({action: {verb: 'stage', args: ['list']}, count: null});
+    w._stageListKey(key);
+    assert.equal(w._stageList, null);
+  }
   assert.ok(w._layer.children.filter(x => x.style_class === 'winmode-stagelist').every(x => x.destroyed), '一覧は消える');
   assert.deepEqual(asked, []);
+  w._runAction({action: {verb: 'stage', args: ['up']}, count: null});
+  assert.equal(w._stageList, null, '外した動作は何もしない（知らせるだけ）');
   global.get_window_actors = base;
-  console.log('ok z で段の一覧をたどって切り替える');
+  console.log('ok z で段の一覧を hjkl で選んで切り替える');
 }
 
 { // v: visual mode。hjkl・番号で動いた窓をすべて覆う範囲を選び、layout・here・place に --area を足す
@@ -335,12 +276,11 @@ const data = {
     Object.assign(a.meta_window, {raise: () => raised.push(id), activate: () => raised.push(`act${id}`), get_title: () => ''});
     return a;
   });
-  // 前面の段 s2（3 列）と s1（1:2 の 2 列）は、どちらも他の細分ではないので、仮想の画面全体の下の兄弟
+  // 前面の段 s2（3 列）と、下の段 s1（1:2 の 2 列）
   const tree = {rect: [0, 0, 1920, 1080], front: 's2', stages: [
-    {key: 'v:full', expr: null, virtual: true, parent: null, wins: [], cells: [{tile: [0, 0, 1920, 1080], wins: []}]},
-    {key: 's2', expr: null, virtual: false, parent: 'v:full', wins: [1, 2, 3], cells: [{tile: [0, 0, 960, 1080], wins: [1]}, {tile: [960, 0, 480, 1080], wins: [2, 3]},
+    {key: 's2', expr: null, wins: [1, 2, 3], cells: [{tile: [0, 0, 960, 1080], wins: [1]}, {tile: [960, 0, 480, 1080], wins: [2, 3]},
                                                    {tile: [1440, 0, 480, 1080], wins: []}]},
-    {key: 's1', expr: 'v(1,2)', virtual: false, parent: 'v:full', wins: [7, 8], cells: [{tile: [0, 0, 640, 1080], wins: [7]}, {tile: [640, 0, 1280, 1080], wins: [8]}]},
+    {key: 's1', expr: 'v(1,2)', wins: [7, 8], cells: [{tile: [0, 0, 640, 1080], wins: [7]}, {tile: [640, 0, 1280, 1080], wins: [8]}]},
   ]};
   const mk = () => {
     const w = fresh();
@@ -374,7 +314,7 @@ const data = {
   assert.equal(w._tiles[w._sel], fl);
   assert.ok(w._layer.children.some(x => typeof x.style_class === 'string' && x.style_class.includes('winmode-badge-float')));
   // 次に段を切り替えると、浮いている扱いをやめる
-  w._switchStage(tree.stages[2]);
+  w._switchStage(tree.stages[1]);
   assert.equal(w._floating.size, 0);
 
   w = mk();                                          // f は選んで抜ける

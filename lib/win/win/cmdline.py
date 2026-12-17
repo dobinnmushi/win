@@ -5,7 +5,7 @@
   {"op": "run", "line": "実行する行", "via"?: "key"} → {"kind": "done" | "show" | "error", "text": 出力か理由}（via: モードの外のキーから）
   {"op": "history"}                         → {"lines": [履歴（古い順）]}
   {"op": "stage", "key": 段の名前}           → {"ok": 真偽}（その段を最上段として記録する。窓を前面に出すのは拡張）
-  {"op": "slots", "floating"?: [窓の ID]}    → いまの並び {"tiles", "extras", "focus", "base": {"name", "rect"}, "stages"}（tiles は段の最上段のタイル。extras は段の外の窓（棚）。stages は段の木）
+  {"op": "slots", "floating"?: [窓の ID]}    → いまの並び {"tiles", "extras", "focus", "base": {"name", "rect"}, "stages"}（tiles は段の最上段のタイル。extras は段の外の窓（棚）。stages は段の一覧）
   {"op": "monitors"}                        → {"monitors": [{"name", "rect", "primary"}]}（左から右の順）
   {"op": "monitor", "x": 左上の x, "y": 左上の y} → 以後の依頼の基準のモニタを固定する（x を省くと、前面の窓のいるモニタに従う）。答えは monitors と同じ
   {"op": "windows"}                         → {"windows": [{"id", "sel", "cls", "title", "focus", "min", "mon", "slot", "layer", "layers", "ord"}]}（前面に近い順）
@@ -241,7 +241,7 @@ class CmdLine:
             return self.layout_expr(req.get("expr", ""), req.get("area"))
         if op == "history":
             return {"lines": load_history()}
-        if op == "stage":                         # 段の切り替え（win mode の a・i・n・N と Enter）: 段 key を最上段として記録する
+        if op == "stage":                         # 段の切り替え（win mode の z の一覧の Enter）: 段 key を最上段として記録する
             from . import stagerec
             return {"ok": bool(stagerec.raise_stage(str(req.get("key", ""))))}
         if op == "layouts" and req.get("area"):    # visual mode で選んだ範囲に当てはめた位置

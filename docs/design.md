@@ -40,7 +40,7 @@ extension/              GNOME Shell 拡張 win-helper@local（デスクトップ
 | 状態・セット | `sets` | セット（保存した窓の並び）・プレビューの材料・モニタの一覧 |
 |  | `prompt` | コマンド入力の小窓（`win prompt`）と補完 |
 |  | `appstate` | いまの並びの逆算（タイルの順）・段の最上段と棚（`stage_stacks`）・Firefox/端末の状態・`win save` |
-|  | `stages` / `stagerec` | 段の木を求める純粋な計算／段の記録の読み書き（拡張 win-helper@local の D-Bus）と、置いた組の知らせ |
+|  | `stages` / `stagerec` | 段を求める純粋な計算／段の記録の読み書き（拡張 win-helper@local の D-Bus）と、置いた組の知らせ |
 |  | `groups` | 窓のグループ（名前つき・保存つき）の保存と操作 |
 | 対話型の小窓 | `tilepick` | 汎用の小窓の描画側（`_tilepick`、GTK）と、絞り込み・アプリ一覧・端末版の対話 |
 |  | `dialog` | `Dialog`（親側の部品）と、1 回で選ぶ関数（`choose` など） |

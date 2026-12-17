@@ -1,23 +1,25 @@
-// extension/win-mode@local/stages.js（段の木をたどる計算）の試験。使い方: node tests/winmode/stages.test.mjs
+// extension/win-mode@local/stages.js（段の一覧の計算）の試験。使い方: node tests/winmode/stages.test.mjs
 import assert from 'node:assert/strict';
-import {allStageWindows, ancestors, bboxOf, findStageNode, inside, isShown, nodeStage, nodeTitle, raiseList, relatives, sameRect, siblings, stageAt, stagePath, stageTiles, stageTitle, stageTree, step, thumbLayout, treeLayout, fitOffset} from '../../extension/win-mode@local/stages.js';
+import {allStageWindows, bboxOf, findStage, inside, isShown, raiseList, rowsLayout, rowsStep, sameRect, shapeKey, stageNumbers, stageRows, stageTiles, stageTitle, thumbLayout, fitOffset} from '../../extension/win-mode@local/stages.js';
 
 let n = 0;
 const t = (name, f) => { f(); n++; console.log(`ok ${name}`); };
 
-// 1920×1080 のモニタ。lr → 1,(1/1) → quad と置き、別に thirds も置いた記録（win slots の stages と同じ形）。
-// 根は仮想の画面全体。同じ位置のタイルは同じ窓（lr と 1,(1/1) の左は窓 1、1,(1/1) と quad の右上は窓 3）
+// 1920×1080 のモニタ。lr → 1,(1/1) → quad → thirds → 1/1 と置いた記録（win slots の stages と同じ形。使った順＝新しい順）。
+// 段どうしに親子はない。同じ位置のタイルは同じ窓（lr と 1,(1/1) の左は窓 1、1,(1/1) と quad の右上は窓 3）
 const L = [0, 0, 960, 1080], R = [960, 0, 960, 1080];
 const LT = [0, 0, 960, 540], LB = [0, 540, 960, 540], RT = [960, 0, 960, 540], RB = [960, 540, 960, 540];
+const TOP = [0, 0, 1920, 540], BOT = [0, 540, 1920, 540];
 const T = [[0, 0, 640, 1080], [640, 0, 640, 1080], [1280, 0, 640, 1080]];
-const st = (key, expr, parent, cells, virtual = false) => ({key, expr, virtual, parent, wins: cells.flatMap(c => c[1]), cells: cells.map(([tile, wins]) => ({tile, wins}))});
-const tree = {rect: [0, 0, 1920, 1080], front: 's3', stages: [
-    st('v:full', null, null, [[[0, 0, 1920, 1080], []]], true),
-    st('s1', 'lr', 'v:full', [[L, [1]], [R, [2]]]),
-    st('s2', '1,(1/1)', 's1', [[L, [1]], [RT, [3]], [RB, [4]]]),
-    st('s3', 'quad', 's2', [[LT, [5]], [LB, []], [RT, [3]], [RB, [4]]]),
-    st('s4', 'thirds', 'v:full', [[T[0], [7]], [T[1], [8]], [T[2], [9, 6]]]),
+const st = (key, expr, cells) => ({key, expr, wins: cells.flatMap(c => c[1]), cells: cells.map(([tile, wins]) => ({tile, wins}))});
+const tree = {rect: [0, 0, 1920, 1080], front: 's5', stages: [
+    st('s5', '1/1', [[TOP, [10]], [BOT, [11]]]),
+    st('s4', 'thirds', [[T[0], [7]], [T[1], [8]], [T[2], [9, 6]]]),
+    st('s3', 'quad', [[LT, [5]], [LB, []], [RT, [3]], [RB, [4]]]),
+    st('s2', '1,(1/1)', [[L, [1]], [RT, [3]], [RB, [4]]]),
+    st('s1', 'lr', [[L, [1]], [R, [2]]]),
 ]};
+const byKey = k => tree.stages.find(x => x.key === k);
 
 t('inside・sameRect・bboxOf: 許容差つき', () => {
     assert.ok(inside([2, 0, 958, 1080], [0, 0, 960, 1080]));
@@ -27,88 +29,82 @@ t('inside・sameRect・bboxOf: 許容差つき', () => {
     assert.deepEqual(bboxOf([LT, RB]), [0, 0, 1920, 1080]);
 });
 t('stageTiles: 段のタイルと、その窓', () => {
-    assert.deepEqual(stageTiles(tree.stages[3]).map(x => x.wins), [[5], [], [3], [4]]);
+    assert.deepEqual(stageTiles(byKey('s3')).map(x => x.wins), [[5], [], [3], [4]]);
 });
 t('raiseList: 各タイルの手前の窓（重なりは今の重なり順で手前のもの）。空のタイルは飛ばす', () => {
-    assert.deepEqual(raiseList(tree.stages[3], new Map()), [5, 3, 4]);
-    assert.deepEqual(raiseList(tree.stages[4], new Map([[9, 1], [6, 5]])), [7, 8, 6]);
+    assert.deepEqual(raiseList(byKey('s3'), new Map()), [5, 3, 4]);
+    assert.deepEqual(raiseList(byKey('s4'), new Map([[9, 1], [6, 5]])), [7, 8, 6]);
 });
-t('stageTitle・nodeTitle: 型の名前、なければタイルの数。仮想の段には印', () => {
-    assert.equal(stageTitle(tree.stages[1]), 'lr');
-    assert.equal(stageTitle(tree.stages[0]), '1 タイル');
-    const root = stageTree(tree);
-    assert.equal(nodeTitle(root), '1 タイル（仮想）');
-    assert.equal(nodeTitle(findStageNode(root, 's4')), 'thirds');
+t('stageTitle: 型の名前、なければタイルの数', () => {
+    assert.equal(stageTitle(byKey('s1')), 'lr');
+    assert.equal(stageTitle({expr: null, cells: [{tile: L, wins: []}, {tile: R, wins: []}]}), '2 タイル');
 });
-t('step: 一巡する', () => {
-    assert.equal(step(0, 1, 3), 1);
-    assert.equal(step(0, -1, 3), 2);
-    assert.equal(step(2, 4, 3), 0);
-    assert.equal(step(0, 1, 0), 0);
-});
-t('allStageWindows: 窓ごとに 1 つ。共有のタイルの窓は、木で先に出てくる記録の段', () => {
-    assert.deepEqual(allStageWindows(tree).map(x => [x.id, x.key]), [[1, 's1'], [2, 's1'], [3, 's2'], [4, 's2'], [5, 's3'], [7, 's4'], [8, 's4'], [9, 's4'], [6, 's4']]);
+t('allStageWindows: 窓ごとに 1 つ。共有のタイルの窓は、一覧で先に出てくる段（使った順）', () => {
+    assert.deepEqual(allStageWindows(tree).map(x => [x.id, x.key]), [[10, 's5'], [11, 's5'], [7, 's4'], [8, 's4'], [9, 's4'], [6, 's4'], [5, 's3'], [3, 's3'], [4, 's3'], [1, 's2'], [2, 's1']]);
     assert.deepEqual(allStageWindows(null), []);
 });
-t('stagePath: 根から親をたどる', () => {
-    assert.deepEqual(stagePath(tree, 's3').map(x => x.stage.key), ['v:full', 's1', 's2', 's3']);
-    assert.deepEqual(stagePath(tree, 'nope'), []);
+t('findStage・isShown', () => {
+    assert.equal(findStage(tree, 's2').expr, '1,(1/1)');
+    assert.equal(findStage(tree, 'nope'), null);
+    assert.equal(findStage(null, 's1'), null);
+    assert.ok(isShown(tree, 's5'));
+    assert.ok(!isShown(tree, 's1'));
 });
-t('stageTree: parent の key のとおりに親子をつなぐ（兄弟は記録の順）', () => {
-    const root = stageTree(tree);
-    assert.equal(root.stage.key, 'v:full');
-    assert.equal(root.parent, null);
-    assert.equal(root.front, 's3');
-    assert.deepEqual(root.children.map(c => c.stage.key), ['s1', 's4'], 'lr の系統と thirds は、仮想の画面全体の兄弟');
-    assert.deepEqual(findStageNode(root, 's1').children.map(c => c.stage.key), ['s2']);
-    assert.deepEqual(findStageNode(root, 's2').children.map(c => c.stage.key), ['s3'], 'quad は 1,(1/1) の子（lr の孫）');
-    assert.equal(stageTree(null), null);
+t('shapeKey: タイルを 0〜1000 の左上・右下に直し、左端・上端の順に並べる', () => {
+    assert.deepEqual(shapeKey(byKey('s1'), tree.rect), [[0, 0, 500, 1000], [500, 0, 1000, 1000]]);
+    assert.deepEqual(shapeKey(byKey('s2'), tree.rect), [[0, 0, 500, 1000], [500, 0, 1000, 500], [500, 500, 1000, 1000]]);
+    const off = {cells: [{tile: [1920, 0, 960, 1080], wins: []}, {tile: [2880, 0, 960, 1080], wins: []}]};
+    assert.deepEqual(shapeKey(off, [1920, 0, 1920, 1080]), shapeKey(byKey('s1'), tree.rect), '2 枚目のモニタでも同じ形は同じ値');
 });
-t('stageTree: 節の rect は、親から変えた範囲', () => {
-    const root = stageTree(tree);
-    assert.deepEqual(root.rect, [0, 0, 1920, 1080], '根はモニタ全体');
-    assert.deepEqual(findStageNode(root, 's1').rect, [0, 0, 1920, 1080], 'lr は画面全体を分けた');
-    assert.deepEqual(findStageNode(root, 's2').rect, R, '1,(1/1) は右半分を分けた');
-    assert.deepEqual(findStageNode(root, 's3').rect, L, 'quad は左半分を分けた');
+t('stageRows: タイルの数ごとの行（少ない順）。行の中は形だけで決まり、左右に分けた型が上下に分けた型より先', () => {
+    const rows = stageRows(tree);
+    assert.deepEqual(rows.map(r => r.map(x => x.expr)), [['lr', '1/1'], ['thirds', '1,(1/1)'], ['quad']]);
+    const again = stageRows({...tree, stages: [...tree.stages].reverse()});
+    assert.deepEqual(again.map(r => r.map(x => x.key)), rows.map(r => r.map(x => x.key)), '使った順が変わっても並びは同じ');
+    assert.deepEqual(stageRows(null), []);
+    assert.deepEqual(stageRows({rect: tree.rect, stages: []}), []);
 });
-t('stageAt・isShown・nodeStage: どのタイルからでも前面の段', () => {
-    const root = stageTree(tree);
-    assert.equal(stageAt(root, T[2]).stage.key, 's3');
-    assert.equal(stageAt(root, [3000, 0, 1, 1]), null, 'モニタの外');
-    assert.ok(isShown(tree, 's3'));
-    assert.ok(!isShown(tree, 's2'));
-    assert.ok(!isShown(null, 's3'));
-    assert.equal(nodeStage(findStageNode(root, 's4')).expr, 'thirds');
-    assert.equal(findStageNode(root, 'nope'), null);
+t('stageRows: 3 タイルの行の例。最初に違うタイルの左端・上端・右端・下端で比べる', () => {
+    const rows = stageRows({rect: tree.rect, stages: [
+        st('a', '1/(1,1)', [[TOP, []], [[0, 540, 960, 540], []], [[960, 540, 960, 540], []]]),
+        st('b', '(1,1)/1', [[LT, []], [RT, []], [BOT, []]]),
+        st('c', '1,(1/1)', [[L, []], [RT, []], [RB, []]]),
+        st('d', '(1/1),1', [[LT, []], [LB, []], [R, []]]),
+    ]});
+    assert.deepEqual(rows[0].map(x => x.expr), ['(1/1),1', '(1,1)/1', '1,(1/1)', '1/(1,1)']);
 });
-t('ancestors・siblings', () => {
-    const root = stageTree(tree);
-    assert.deepEqual(ancestors(findStageNode(root, 's3')).map(x => x.stage.key), ['v:full', 's1', 's2']);
-    assert.deepEqual(siblings(findStageNode(root, 's4')).map(x => x.stage.key), ['s1', 's4']);
-    assert.deepEqual(siblings(root), [root]);
+t('stageNumbers: 使った順に 1〜9', () => {
+    const m = stageNumbers(tree);
+    assert.deepEqual([...m], [['s5', 1], ['s4', 2], ['s3', 3], ['s2', 4], ['s1', 5]]);
+    assert.equal(stageNumbers(tree, 2).size, 2);
+    assert.equal(stageNumbers(null).size, 0);
 });
-t('relatives: 親（近い順に番号）→ 兄弟 → 子 → 孫（子ごと）', () => {
-    const root = stageTree(tree);
-    const key = e => e.node.stage.key;
-    const r = relatives(findStageNode(root, 's1'));
-    assert.deepEqual(r.parents.map(e => [key(e), e.num]), [['v:full', 1]]);
-    assert.deepEqual(r.siblings.map(e => [key(e), e.num]), [['s1', 0], ['s4', 2]]);
-    assert.deepEqual(r.children.map(e => [key(e), e.num]), [['s2', 3]]);
-    assert.deepEqual(r.grand.map(g => g.map(e => [key(e), e.num])), [[['s3', 4]]]);
-    const few = relatives(findStageNode(root, 's1'), {max: 3});
-    assert.deepEqual(few.grand, [], '番号が尽きたら並べない');
-    assert.equal(few.more.grand.stage.key, 's3', '出しきれなかった孫');
-    assert.equal(relatives(null), null);
+t('rowsLayout: 行は真ん中にそろえ、行の中は gapX、行は gapY おき', () => {
+    const lay = rowsLayout([['a', 'b'], ['c', 'd', 'e'], ['f']], {w: 100, h: 50, gapX: 20, gapY: 30});
+    assert.equal(lay.width, 340); assert.equal(lay.height, 210);
+    assert.deepEqual(lay.items.map(i => [i.stage, i.row, i.col, i.x, i.y]), [
+        ['a', 0, 0, 60, 0], ['b', 0, 1, 180, 0],
+        ['c', 1, 0, 0, 80], ['d', 1, 1, 120, 80], ['e', 1, 2, 240, 80],
+        ['f', 2, 0, 120, 160]]);
+    assert.deepEqual(rowsLayout([], {w: 1, h: 1}), {items: [], width: 0, height: 0});
 });
-t('relatives: 出しきれなかった側の次の節（more）', () => {
-    const root = stageTree(tree);
-    const s3 = findStageNode(root, 's3');
-    assert.deepEqual(Object.values(relatives(s3).more), [null, null, null, null], '全部出せれば続きはない');
-    const p1 = relatives(s3, {parents: 1});
-    assert.deepEqual(p1.parents.map(e => e.node.stage.key), ['s2']);
-    assert.equal(p1.more.parents.stage.key, 's1', '親を出しきれなければ、その次の親');
-    const sib = relatives(findStageNode(root, 's1'), {max: 0});
-    assert.equal(sib.more.siblings.stage.key, 's4');
+t('rowsStep: h・l は行の中（端で止まる）、j・k は隣の行の横がいちばん近い段（同じ近さなら左）', () => {
+    const lay = rowsLayout([['a', 'b'], ['c', 'd', 'e'], ['f']], {w: 100, h: 50, gapX: 20, gapY: 30});
+    const at = k => lay.items.find(i => i.stage === k);
+    const go = (k, dir, c) => rowsStep(lay.items, at(k), dir, c).stage;
+    assert.equal(go('a', 'right'), 'b');
+    assert.equal(go('b', 'right'), 'b', '右端で止まる');
+    assert.equal(go('a', 'left'), 'a', '左端で止まる');
+    assert.equal(go('c', 'right', 2), 'e', '回数つき');
+    assert.equal(go('c', 'right', 5), 'e');
+    assert.equal(go('a', 'down'), 'c', 'a(60) からは c(0) と d(120) が同じ近さ → 左');
+    assert.equal(go('b', 'down'), 'd', 'b(180) からは d(120) と e(240) が同じ近さ → 左');
+    assert.equal(go('e', 'up'), 'b');
+    assert.equal(go('f', 'up'), 'd');
+    assert.equal(go('e', 'down'), 'f');
+    assert.equal(go('f', 'down'), 'f', '下の行がなければ止まる');
+    assert.equal(go('a', 'up'), 'a');
+    assert.equal(go('a', 'down', 2), 'f');
 });
 t('thumbLayout: モニタ全体を縮めた座標（左上が原点）。範囲とタイルも同じ縮尺', () => {
     const mon = {x: 1920, y: 0, width: 1920, height: 1080};
@@ -119,35 +115,6 @@ t('thumbLayout: モニタ全体を縮めた座標（左上が原点）。範囲�
     assert.deepEqual(Lay.tiles.map(x => x.wins), [[1], []]);
     const tiny = thumbLayout([{rect: [1920, 0, 2, 2], wins: []}], [1920, 0, 2, 2], mon, 120);
     assert.deepEqual(tiny.tiles[0].thumb, [0, 0, 1, 1], '小さすぎても 1 px');
-});
-t('treeLayout: 根を上に、兄弟は横に並べ、親は子の真ん中。部分木どうしは重ならない', () => {
-    const mk = (k, kids = []) => { const o = {k, children: kids}; kids.forEach(c => { c.parent = o; }); return o; };
-    const lay = r => new Map(treeLayout(r, {w: 100, h: 50, gapX: 20, gapY: 30}).items.map(i => [i.node.k, [i.x, i.y]]));
-    // 利用者の例: full の子が v(1,1) と 2,1、2:1/1,1 は 2,1 の子（2,1 の真下に来る）
-    const a = lay(mk('full', [mk('v11'), mk('21', [mk('2:1/1,1')])]));
-    assert.deepEqual([...a], [['full', [60, 0]], ['v11', [0, 80]], ['21', [120, 80]], ['2:1/1,1', [120, 160]]]);
-    // 枝の太さが違っても、同じ深さの節は gapX 以上離れる
-    const r = mk('R', [mk('a', [mk('a1'), mk('a2'), mk('a3')]), mk('b'), mk('c', [mk('c1', [mk('c11'), mk('c12')])])]);
-    const L2 = treeLayout(r, {w: 100, h: 50, gapX: 20, gapY: 30});
-    const byDepth = new Map();
-    for (const it of L2.items) { const row = byDepth.get(it.y) || []; row.push(it.x); byDepth.set(it.y, row); }
-    for (const xs of byDepth.values()) { xs.sort((p, q) => p - q); for (let k = 1; k < xs.length; k++) assert.ok(xs[k] - xs[k - 1] >= 120, `重なり ${xs}`); }
-    const pos = new Map(L2.items.map(i => [i.node.k, i.x]));
-    assert.equal(pos.get('R'), (pos.get('a') + pos.get('c')) / 2, '親は最初と最後の子の真ん中');
-    assert.equal(pos.get('a'), pos.get('a2'));
-    assert.equal(Math.min(...pos.values()), 0, '左端は 0');
-    assert.equal(L2.width, Math.max(...pos.values()) + 100);
-    assert.equal(L2.height, 3 * 80 + 50);
-    const one = treeLayout(mk('x'), {w: 100, h: 50});
-    assert.deepEqual([one.items.length, one.edges.length, one.width, one.height], [1, 0, 100, 50]);
-    assert.deepEqual(treeLayout(null, {w: 1, h: 1}).items, []);
-});
-t('treeLayout: 線は、親の下から中ほどへ・子どうしの横・中ほどから子の上へ', () => {
-    const mk = (k, kids = []) => { const o = {k, children: kids}; kids.forEach(c => { c.parent = o; }); return o; };
-    const E = treeLayout(mk('p', [mk('a'), mk('b')]), {w: 100, h: 50, gapX: 20, gapY: 30, t: 2}).edges;
-    assert.deepEqual(E, [[109, 50, 2, 15], [49, 64, 122, 2], [49, 65, 2, 15], [169, 65, 2, 15]]);
-    const E1 = treeLayout(mk('p', [mk('a')]), {w: 100, h: 50, gapX: 20, gapY: 30, t: 2}).edges;
-    assert.deepEqual(E1, [[49, 50, 2, 15], [49, 65, 2, 15]], '子が 1 つなら横の線はない');
 });
 t('fitOffset: 収まれば真ん中、収まらなければ注目の節を真ん中へ（端より外は空けない）', () => {
     assert.deepEqual(fitOffset([300, 100], [50, 0], [1000, 500]), [350, 200]);
