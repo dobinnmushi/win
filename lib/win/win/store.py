@@ -19,6 +19,9 @@ COMMANDS = os.environ.get("WIN_COMMANDS") or os.path.expanduser("~/.config/win/c
 
 APPS = os.environ.get("WIN_APPS") or os.path.join(os.path.dirname(COMMANDS), "apps.toml")        # アプリごとの設定（new_window）。なくてもよい
 SETS = os.environ.get("WIN_SETS") or os.path.join(os.path.dirname(COMMANDS), "sets.toml")
+# アプリの通称（検索に使う別名。ローマ字読みなど）。win config の「アプリ」ページが書く。[alias] の "デスクトップ ID" = ["通称", …]
+# apps.toml とは分ける（apps.toml は手で書く設定で、win config が書き直すとコメントが消えるため）
+ALIASES = os.environ.get("WIN_ALIASES") or os.path.join(os.path.dirname(COMMANDS), "aliases.toml")
 
 
 TOML_HEADER = tr("# win config が書き換えます。手で編集してもかまいません（コメントは、保存し直すと消えます）。\n")
@@ -70,6 +73,27 @@ def write_toml(path, data):
 def load_apps():
     """アプリごとの設定 {起動コマンド名: {"new_window": [引数…]}}（apps.toml の [app.コマンド名]）。なければ空。"""
     return _load_table(APPS, "app")
+
+
+def load_aliases():
+    """アプリの通称 {デスクトップ ID: [通称…]}（aliases.toml の [alias]）。なければ空。文字列 1 つでも可。"""
+    out = {}
+    for k, v in _load_table(ALIASES, "alias").items():
+        vs = [v] if isinstance(v, str) else v if isinstance(v, list) else []
+        vs = [x.strip() for x in vs if isinstance(x, str) and x.strip()]
+        if vs:
+            out[str(k)] = vs
+    return out
+
+
+def save_aliases(aliases):
+    """通称を保存する。空のものは書かない。"""
+    write_toml(ALIASES, {"alias": {k: list(v) for k, v in sorted(aliases.items()) if v}})
+
+
+def split_aliases(text):
+    """設定の入力欄の文字（、・, 区切り）を通称のリストにする。"""
+    return [x.strip() for x in re.split(r"[,、，]", text or "") if x.strip()]
 
 
 def _load_table(path, key):

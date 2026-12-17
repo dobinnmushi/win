@@ -12,7 +12,7 @@ if [ -z "${WINMODE_ISOLATED:-}" ]; then
     export XDG_CONFIG_HOME=$W0/cfg XDG_DATA_HOME=$W0/data XDG_STATE_HOME=$W0/state XDG_RUNTIME_DIR=$RUN0
     # win 自身の設定の置き場所も隔離する（これらは XDG ではなく ~/.config/win を既定にしているので、環境変数で差し替える）。
     # 隔離しないと、試験の save・group などが、本番の sets.toml などを書き換えてしまう（2026-12-02 に起きた）
-    export WIN_COMMANDS=$W0/cfg/win/commands.toml WIN_SETS=$W0/cfg/win/sets.toml WIN_EXT=$W0/cfg/win/ext WIN_GROUPS=$W0/state/win/groups.json WIN_UNDO=$W0/state/win/undo.json WIN_USAGE=$W0/state/win/usage.log
+    export WIN_COMMANDS=$W0/cfg/win/commands.toml WIN_SETS=$W0/cfg/win/sets.toml WIN_EXT=$W0/cfg/win/ext WIN_GROUPS=$W0/state/win/groups.json WIN_UNDO=$W0/state/win/undo.json WIN_USAGE=$W0/state/win/usage.log WIN_APPS=$W0/cfg/win/apps.toml WIN_ALIASES=$W0/cfg/win/aliases.toml
     mkdir -p "$W0/cfg/win" "$W0/state/win"
     export GSETTINGS_BACKEND=keyfile WINMODE_ISOLATED=1 WINMODE_RUN_DIR=$RUN0
     export WIN_WINMODE_DIR=$(cd "$(dirname "$0")/../.." && pwd)/extension/win-mode@local      # 設定アプリが読む拡張のスキーマも、作業中の版にする（既定は本番の導入先）

@@ -15,7 +15,7 @@ from .i18n import tr
 from .screen import load_config
 from .shortcuts import WIN_BIN
 from .dbus import find_windows, focused, normal_windows, selector_for, usable_windows
-from .store import icon_widget
+from .store import icon_widget, load_aliases
 from .pickwin import ask_line
 from .placement import apply_one, describe, launch, raise_group
 from .textui import ascii_map, set_current, start_placeholders, stop_placeholders
@@ -61,13 +61,17 @@ def tile_candidates(text, windows, apps):
             sc = 0
             if q:
                 sc = fuzzy(q, a["name"])                      # 名前は飛び飛びの一致も許す
+                for al in a.get("aliases", []):               # 通称も、名前と同じに扱う（いちばん良い一致の点）
+                    alsc = fuzzy(q, al)
+                    if alsc is not None and (sc is None or alsc > sc):
+                        sc = alsc
                 if sc is None:                                # 説明・ID は連続一致だけ（雑音を避ける）
                     sc = fuzzy(q, f"{a['desc']} {a['id']}", subseq=False)
                     sc = None if sc is None else sc - 40
             if sc is not None:
                 scored.append((-sc, k, a))
         scored.sort(key=lambda t: (t[0], t[1]))
-        rows = [{"act": {"act": "app", "id": a["id"]}, "title": a["name"], "sub": a["desc"], "icon": a["icon"]}
+        rows = [{"act": {"act": "app", "id": a["id"]}, "title": a["name"], "sub": app_sub(a), "icon": a["icon"]}
                 for _, _, a in scored[:60]]
         if q:
             rows.append({"act": {"act": "cmd", "text": q}, "title": tr("コマンドとして実行: {0}").format(q), "sub": "",
@@ -84,14 +88,27 @@ def tile_candidates(text, windows, apps):
                     "icon": w.get("icon", "")} for _, _, w in scored]
 
 
+def app_sub(a):
+    """一覧の 2 行目: 通称があれば添える（例: 「onritsufu · 説明」）。"""
+    al = " / ".join(a.get("aliases", []))
+    return f"{al} · {a['desc']}" if al and a["desc"] else al or a["desc"]
+
+
 def list_apps():
+    """起動できるアプリ（名前順）。aliases は、win config の「アプリ」ページで付けた通称（検索に使う別名）。"""
+    try:
+        aliases = load_aliases()
+    except WinError as e:                                 # 通称のファイルが壊れていても、アプリの一覧は出す
+        print(e, file=sys.stderr)
+        aliases = {}
     apps = []
     for a in Gio.AppInfo.get_all():
         if not a.should_show():
             continue
         icon = a.get_icon()
         desc = getattr(a, "get_generic_name", lambda: None)() or a.get_description() or ""
-        apps.append({"id": a.get_id(), "name": a.get_name(), "desc": desc, "icon": icon.to_string() if icon else ""})
+        apps.append({"id": a.get_id(), "name": a.get_name(), "desc": desc, "icon": icon.to_string() if icon else "",
+                     "aliases": aliases.get(a.get_id(), [])})
     apps.sort(key=lambda a: a["name"].lower())
     return apps
 

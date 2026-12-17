@@ -4,7 +4,7 @@
 // 入口は routeNative(ext, argv): `win layout`（型を省いたとき）などを受け取って、この流れで処理したら true を返す。
 import Gio from 'gi://Gio';
 import {appIcon} from './picker.js';
-import {fuzzyScore, rank} from './fuzzy.js';
+import {fuzzyScore} from './fuzzy.js';
 
 // シェルの引数にする（空白や記号を含む窓の指定を、そのまま渡せるように）
 export function quote(s) {
@@ -79,37 +79,61 @@ async function windowItems(ext, {skipFocus = false} = {}) {
 // ! を打たなくても、窓の一覧の下に、名前が一致するアプリが出る。! で始めると、アプリだけを出す（コマンドとして実行する行も添える）。
 
 // 起動できるアプリの一覧（初回だけ補助プロセスに尋ね、以後は覚えておく）。モードに入ったときに先に呼んでおく。
-export function ensureApps(ext) {
-    if (!ext._appsP) {
-        ext._appsP = ext._helper.request({op: 'apps'}).then(r => {
-            ext._apps = r.apps.map(a => {
-                let icon = null;
-                try { icon = a.icon ? Gio.Icon.new_for_string(a.icon) : null; } catch (_e) { /* アイコンなしで出す */ }
-                return {label: a.name, desc: a.desc, icon, value: {sel: `!${a.cmd}`}, app: true};
-            });
-        }).catch(() => { ext._appsP = null; });
+// 起動できるアプリの一覧（補助プロセスの op 'apps'）。
+// 一覧を開くたびに取り直す（アプリの追加・削除や、win config で付けた通称を、再ログインなしで反映するため）。
+// 取り直しが届くまでは前回の一覧を使い、届いたら onFresh で一覧を作り直す。
+export function ensureApps(ext, onFresh) {
+    const p = ext._helper.request({op: 'apps'}).then(r => {
+        ext._apps = r.apps.map(a => {
+            let icon = null;
+            try { icon = a.icon ? Gio.Icon.new_for_string(a.icon) : null; } catch (_e) { /* アイコンなしで出す */ }
+            return {label: a.name, desc: a.desc, icon, aliases: a.aliases || [], value: {sel: `!${a.cmd}`}, app: true};
+        });
+        if (onFresh) onFresh();
+    }).catch(() => {});
+    return p;
+}
+
+// アプリの一致の点: 名前と通称（win config で付けた別名）のうち、いちばん良いもの。text が null なら名前・通称だけ
+function appScore(q, a, text = null) {
+    let best = fuzzyScore(q, text ?? a.label);
+    for (const al of a.aliases || []) {
+        const s = fuzzyScore(q, al);
+        if (s !== null && (best === null || s > best)) best = s;
     }
-    return ext._appsP;
+    return best;
+}
+
+// 一覧の右の説明: 通称があれば添える
+function appDesc(a, prefix = '') {
+    const al = (a.aliases || []).join(' / ');
+    return prefix + [al, a.desc || ''].filter(Boolean).join(' · ');
 }
 
 // picker の extra / tail に渡す。flush: 材料が届いたときに一覧を作り直す
-function launchProviders(ext, picker) {
-    ensureApps(ext).then(() => { if (ext._picker === picker) picker.refresh(); });
+export function launchProviders(ext, picker) {
+    ensureApps(ext, () => { if (ext._picker === picker) picker.refresh(); });
     const apps = () => ext._apps || [];
     return {
         extra: text => {
             if (!text.startsWith('!')) return [];
             const q = text.slice(1).trim();
-            const rows = rank(q, apps(), a => `${a.label} ${a.desc || ''}`).slice(0, 40).map(a => ({...a, desc: a.desc || ''}));
+            const scored = [];
+            apps().forEach((a, i) => {
+                const s = q ? appScore(q, a, `${a.label} ${a.desc || ''}`) : 0;
+                if (s !== null) scored.push([s, i, a]);
+            });
+            scored.sort((x, y) => y[0] - x[0] || x[1] - y[1]);
+            const rows = scored.slice(0, 40).map(([, , a]) => ({...a, desc: appDesc(a)}));
             if (q) rows.push({label: `コマンドとして実行: ${q}`, desc: '', extra: true, value: {sel: `!${q}`}});
             return rows;
         },
         tail: text => {
             const q = text.trim();
             if (!q) return [];
-            return apps().filter(a => (fuzzyScore(q, a.label) ?? 0) >= 2000)
-                .sort((a, b) => fuzzyScore(q, b.label) - fuzzyScore(q, a.label)).slice(0, 4)
-                .map(a => ({...a, desc: `起動 · ${a.desc || ''}`}));
+            return apps().map(a => [appScore(q, a) ?? 0, a]).filter(([s]) => s >= 2000)
+                .sort((x, y) => y[0] - x[0]).slice(0, 4)
+                .map(([, a]) => ({...a, desc: appDesc(a, '起動 · ')}));
         },
     };
 }

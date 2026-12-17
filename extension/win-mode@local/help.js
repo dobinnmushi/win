@@ -7,7 +7,7 @@ import Clutter from 'gi://Clutter';
 import St from 'gi://St';
 import {ensureActorVisibleInScrollView} from 'resource:///org/gnome/shell/misc/animationUtils.js';
 import {highlightMarkup, matchPositions} from './fuzzy.js';
-import {runBareKeyShortcut} from './barekeys.js';
+import {imeComposing, runBareKeyShortcut} from './barekeys.js';
 import {ALL, helpView, rowIndexes, stepSection, stepTab} from './helpview.js';
 
 const ROW_HEIGHT = 32;
@@ -199,6 +199,7 @@ export class HelpPanel {
     _onKey(ev) {
         const sym = ev.get_key_symbol();
         if (runBareKeyShortcut(sym)) return Clutter.EVENT_STOP;           // 変換・無変換など（モード中は GNOME のショートカットが止まるので、ここで実行する）
+        if (imeComposing(this._entry)) return Clutter.EVENT_PROPAGATE;     // 変換中（未確定の文字がある間）の Enter・↑↓ などは IME のもの
         const ctrl = !!(ev.get_state() & Clutter.ModifierType.CONTROL_MASK);
         const shift = !!(ev.get_state() & Clutter.ModifierType.SHIFT_MASK);
         switch (sym) {

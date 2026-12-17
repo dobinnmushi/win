@@ -22,7 +22,7 @@ from .shortcuts import (ACTION_GROUPS, CATALOG, G_CMD, G_NONWIN, G_OTHER, G_SET,
                         move_to_mode, norm_command, remove_binding, remove_command, rename_command, set_name,
                         scan_accelerators)
 from .dbus import WindowCalls, normal_windows, selector_for
-from .store import SETS, check_win_line, describe_command, load_commands, load_sets, save_commands, save_sets, signature_markup, win_lines, write_toml
+from .store import ALIASES, SETS, check_win_line, icon_widget, load_aliases, save_aliases, split_aliases, describe_command, load_commands, load_sets, save_commands, save_sets, signature_markup, win_lines, write_toml
 from .sets import set_summary
 from .prompt import ime_is_on, ime_off, ime_set, ime_state, suggest
 from .appstate import save_arrangement
@@ -31,7 +31,7 @@ from .ext import EXT, EXT_DIR, EXT_ERRORS, EXT_TEMPLATE, _error_line, builtin_co
 
 
 CONFIG_APP_ID = "local.win.config"
-PAGE_NAMES = ("shortcuts", "commands", "sets", "layouts", "winmode")      # 設定の窓のページ（キー 1〜4 の順。win mode は 5 番目で、前後のキーで行く）
+PAGE_NAMES = ("shortcuts", "commands", "sets", "layouts", "winmode", "apps")      # 設定の窓のページ（キー 1〜4 の順。win mode・アプリは 5・6 番目で、前後のキーで行く）
 
 
 # 拡張のソースを開くエディタ。$VISUAL → $EDITOR → nvim の順（引数つきの指定も可。例: "nvim -p"）。
@@ -118,7 +118,8 @@ def run_config(page="shortcuts"):
                                      ("commands", tr("コマンド"), "utilities-terminal-symbolic"),
                                      ("sets", tr("セット"), "view-dual-symbolic"),
                                      ("layouts", tr("型"), "view-grid-symbolic"),
-                                     ("winmode", tr("win mode"), "input-keyboard-symbolic")):
+                                     ("winmode", tr("win mode"), "input-keyboard-symbolic"),
+                                     ("apps", tr("アプリ"), "view-app-grid-symbolic")):
                 box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18, margin_top=18, margin_bottom=24,
                               margin_start=18, margin_end=18)
                 clamp = Adw.Clamp(maximum_size=820, child=box)
@@ -343,6 +344,7 @@ def run_config(page="shortcuts"):
             self.build_sets()
             self.build_layouts()
             self.build_winmode()
+            self.build_apps()
             self.order_rows()
             self.apply_filter()                          # 作り直した行に、絞り込みと現在の行の印を付け直す
 
@@ -1456,6 +1458,78 @@ def run_config(page="shortcuts"):
 
             g2.set_header_suffix(self.button(tr("保存"), save_settings, "suggested-action"))
             box.append(g2)
+
+        # ------------------------------------------------------------ ページ 6: アプリ（通称）
+        def build_apps(self):
+            """アプリの通称（検索に使う別名）を付けるページ。t・win mode の一覧・! で、名前と同じに探せる。"""
+            from .tilepick import list_apps
+            box = self.pages["apps"]
+            clear(box)
+            self.rows["apps"] = []
+            intro = Gtk.Label(wrap=True, xalign=0, label=tr(
+                "アプリに通称（検索に使う別名。ローマ字読みなど）を付けられます。t・o・/ の一覧や ! では、通称でもアプリの名前と同じに探せます。"
+                "複数付けるときは「,」か「、」で区切ります。保存先は {0} です。").format(ALIASES))
+            intro.add_css_class("dim-label")
+            box.append(intro)
+            try:
+                apps = list_apps()
+                aliases = load_aliases()
+            except WinError as e:
+                note = Gtk.Label(wrap=True, xalign=0, label=str(e), selectable=True)
+                note.add_css_class("error")
+                box.append(note)
+                return
+            named = [a for a in apps if aliases.get(a["id"])]
+            for title, group_apps in ((tr("通称を付けたアプリ"), named), (tr("すべてのアプリ"), apps)):
+                if not group_apps:
+                    continue
+                g = Adw.PreferencesGroup(title=title)
+                for a in group_apps:
+                    al = aliases.get(a["id"], [])
+                    sub = (tr("通称: {0}").format("、".join(al)) if al else tr("通称なし")) + f"   ·   {a['id']}"
+                    row = plain(Adw.ActionRow, title=a["name"], subtitle=sub)
+                    row.set_subtitle_lines(1)
+                    try:
+                        row.add_prefix(icon_widget(Gtk, Gdk, a["icon"], 24))
+                    except Exception:            # アイコンが読めなくても、行は出す
+                        pass
+                    edit = lambda a=a: self.alias_form(a)
+                    row.add_suffix(self.suffix_box(self.icon_button("document-edit-symbolic", edit, tr("通称を編集"), "row_edit")))
+                    row.set_activatable(True)
+                    row.connect("activated", lambda _r, e=edit: e())
+                    self.reg("apps", row, default=edit, edit=edit)
+                    g.add(row)
+                box.append(g)
+
+        def alias_form(self, app):
+            """1 つのアプリの通称を編集するダイアログ。"""
+            entry = plain(Adw.EntryRow, title=tr("通称（「,」か「、」で区切って複数）"))
+            entry.set_text("、".join(load_aliases().get(app["id"], [])))
+            group = Adw.PreferencesGroup(description=tr("アプリの名前: {0}（{1}）").format(app["name"], app["id"]))
+            group.add(entry)
+
+            def save():
+                al = load_aliases()
+                vals = split_aliases(entry.get_text())
+                if vals:
+                    al[app["id"]] = vals
+                else:
+                    al.pop(app["id"], None)
+                save_aliases(al)
+                dlg.close()
+                self.toast(tr("保存しました（win mode では、次に一覧を開いたときから使えます）"))
+                self.refresh()
+
+            entry.connect("entry-activated", lambda _e: save())
+            btns = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+            btns.append(self.button(tr("キャンセル"), lambda: dlg.close()))
+            btns.append(self.button(tr("保存"), save, "suggested-action"))
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=18, margin_bottom=18,
+                          margin_start=18, margin_end=18)
+            for w in (group, btns):
+                box.append(w)
+            dlg = self.dialog(tr("通称を編集: {0}").format(app["name"]), box)
+            entry.grab_focus()
 
     class ConfigApp(Adw.Application):
         def __init__(self):

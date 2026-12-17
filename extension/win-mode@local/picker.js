@@ -7,6 +7,7 @@
 //     items: [{label, desc, icon, value}],  icon は Gio.Icon か null
 //     extra: text => [item…],              打った文字から、一覧に足す行（例: ! で始まれば「起動」の行）。省略可
 //     hint: '…',                           下に出す案内
+//     message: '…',                        入力欄の下に出す、折り返す説明文（閉じるときの確認の本文など）。省略可
 //     multi: true,                         Tab で印を付け（次の行へ進む）、Enter で、印の付いた行すべて（なければ選択中の行）を onSelect(items) に渡す
 //     tab: true,                           Tab を onSelect(item, 'tab') に使う（省くと Tab は選択を 1 つ進める）
 //     onHighlight: item => {},             選択が動いた（背後の画面のプレビュー用）
@@ -19,7 +20,7 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 import {ensureActorVisibleInScrollView} from 'resource:///org/gnome/shell/misc/animationUtils.js';
 import {highlightMarkup, matchPositions, rank} from './fuzzy.js';
-import {runBareKeyShortcut} from './barekeys.js';
+import {imeComposing, runBareKeyShortcut} from './barekeys.js';
 
 const MAX_ROWS = 8;
 const ROW_HEIGHT = 36;
@@ -54,6 +55,9 @@ export class Picker {
         this._entry = new St.Entry({style_class: 'winmode-cmd-entry', can_focus: true, x_expand: true});
         row.add_child(this._entry);
         this._panel.add_child(row);
+        this._msg = new St.Label({style_class: 'winmode-pick-message', visible: false});
+        this._msg.clutter_text.line_wrap = true;
+        this._panel.add_child(this._msg);
         this._list = new St.BoxLayout({vertical: true, style_class: 'winmode-cmd-list'});
         this._scroll = new St.ScrollView({style_class: 'winmode-cmd-scroll', hscrollbar_policy: St.PolicyType.NEVER,
             vscrollbar_policy: St.PolicyType.AUTOMATIC, overlay_scrollbars: true});
@@ -78,6 +82,8 @@ export class Picker {
         this._chip.text = opts.title || '';
         this._entry.hint_text = opts.placeholder || '文字で絞り込み';
         this._hintLabel.text = opts.hint || '↑↓ 選択   Enter 決定   Esc 取り消し';
+        this._msg.text = opts.message || '';
+        this._msg.visible = !!opts.message;
         const a = this._getArea();
         this._panel.set_width(Math.max(560, Math.round(a.width * 0.4)));
         this._panel.show();
@@ -130,8 +136,14 @@ export class Picker {
         this._list.destroy_all_children();
         const q = text.replace(/^!/, '');
         this._shown.forEach((it, i) => {
-            const row = new St.BoxLayout({style_class: 'winmode-cmd-row' + (i === this._hl ? ' selected' : '')});
+            const row = new St.BoxLayout({style_class: 'winmode-cmd-row' + (i === this._hl ? ' selected' : ''), reactive: true});
             row.set_height(ROW_HEIGHT);
+            row.connect('button-release-event', () => {         // マウスでも選べる（クリックした行を決定。Enter と同じ）
+                if (!this._open || this._shown[i] !== it) return Clutter.EVENT_PROPAGATE;
+                this._hl = i;
+                this._choose('enter');
+                return Clutter.EVENT_STOP;
+            });
             if (it.icon) {
                 const icon = new St.Icon({style_class: 'winmode-cmd-icon', icon_size: 20, y_align: Clutter.ActorAlign.CENTER});
                 icon.gicon = it.icon;
@@ -171,6 +183,7 @@ export class Picker {
     _onKey(ev) {
         const sym = ev.get_key_symbol();
         if (runBareKeyShortcut(sym)) return Clutter.EVENT_STOP;           // 変換・無変換など（モード中は GNOME のショートカットが止まるので、ここで実行する）
+        if (imeComposing(this._entry)) return Clutter.EVENT_PROPAGATE;     // 変換中（未確定の文字がある間）の Enter・↑↓ などは IME のもの
         const ctrl = !!(ev.get_state() & Clutter.ModifierType.CONTROL_MASK);
         const shift = !!(ev.get_state() & Clutter.ModifierType.SHIFT_MASK);
         const opts = this._opts;

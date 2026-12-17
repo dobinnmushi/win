@@ -63,6 +63,7 @@
 .winmode-cmd-sigdesc { color: rgba(255, 255, 255, 0.5); font-size: 12px; }
 .winmode-cmd-output { color: rgba(255, 255, 255, 0.88); font-size: 13px; font-family: monospace; padding: 8px 4px; }
 .winmode-cmd-error { color: #ff7b72; }
+.winmode-pick-message { color: rgba(255, 255, 255, 0.88); font-size: 14px; padding: 8px 4px 4px 4px; }
 
 /* 型の選択（t）で背後に出す、タイルの位置 */
 .winmode-tile { background-color: rgba(120, 174, 237, 0.10); border: 2px solid rgba(120, 174, 237, 0.55); border-radius: 8px; }

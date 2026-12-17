@@ -1385,4 +1385,26 @@ EN = {
         "The win mode extension is not installed (or is old), so nothing can be moved",
     "移しました: {0} 件":
         "moved: {0}",
+    "アプリ":
+        "Apps",
+    "通称を付けたアプリ":
+        "Apps with aliases",
+    "すべてのアプリ":
+        "All apps",
+    "通称（「,」か「、」で区切って複数）":
+        "Aliases (separate several with \",\" or \"、\")",
+    "保存しました（win mode では、次に一覧を開いたときから使えます）":
+        "Saved (win mode uses it from the next time a list is opened)",
+    "通称を編集: {0}":
+        "Edit aliases: {0}",
+    "アプリに通称（検索に使う別名。ローマ字読みなど）を付けられます。t・o・/ の一覧や ! では、通称でもアプリの名前と同じに探せます。複数付けるときは「,」か「、」で区切ります。保存先は {0} です。":
+        "You can give apps aliases (other names to search by, such as a romanized reading). In the t, o and / lists and with !, an alias finds the app just like its name. Separate several aliases with \",\" or \"、\". They are saved in {0}.",
+    "通称なし":
+        "no alias",
+    "アプリの名前: {0}（{1}）":
+        "App name: {0} ({1})",
+    "通称を編集":
+        "Edit aliases",
+    "通称: {0}":
+        "aliases: {0}",
 }

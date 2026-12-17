@@ -19,6 +19,7 @@ import {HelpPanel} from './help.js';
 import {CommandLine, Helper} from './cmdline.js';
 import {Picker} from './picker.js';
 import {runBareKeyShortcut} from './barekeys.js';
+import {watchClose} from './closeprompt.js';
 import * as Background from 'resource:///org/gnome/shell/ui/background.js';
 import {ensureApps, nativeFlow, quote, routeNative} from './flows.js';
 import {assignHints, gridLayout, monitorInDirection, pickInDirection, stageLayout} from './positions.js';
@@ -288,7 +289,7 @@ export default class WinMode extends Extension {
         this._picker = new Picker({parent: this._root, getArea: () => this._mon});
         this._helpPanel = new HelpPanel({parent: this._root, getArea: () => this._mon,
             onClose: () => { if (this._root) this._root.grab_key_focus(); }});
-        ensureApps(this);                      // 起動できるアプリの一覧（初回だけ尋ねる）
+        ensureApps(this);                      // 起動できるアプリの一覧（モードに入るたびと、一覧を開くたびに取り直す）
         this._helper.warm();                   // 補助プロセス（候補を作る Python）を前もって起こす。`:` を押すころには準備ができている
         this._data = null;
         this._forcedTop = new Map();            // タイルの番号 → 自分で手前にした層（重なり順が追いつくまで）
@@ -343,6 +344,8 @@ export default class WinMode extends Extension {
 
     _leave() {
         this._token = null;
+        this._closeQueue = [];                 // 閉じるときの確認（closeprompt.js）: 残りは尋ねない
+        if (this._closeAbort) this._closeAbort();
         this._hints = null;                // 札の部品は root と一緒に壊れる
         this._stageList = null;
         this._visual = null;
@@ -564,7 +567,10 @@ export default class WinMode extends Extension {
     _applyOperator(action, id) {
         if (action.verb !== 'close') { this._notify(`知らない操作です: ${action.verb}`); return; }
         const a = this._actors && this._actors.get(id);
-        if (a) a.meta_window.delete(global.get_current_time());
+        if (a) {
+            a.meta_window.delete(global.get_current_time());
+            watchClose(this, a.meta_window);              // 閉じずに確認を出したら、その確認を一覧に出して選ばせる（closeprompt.js）
+        }
         this._refreshSoon(1200);
     }
 

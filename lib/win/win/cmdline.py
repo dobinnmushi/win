@@ -220,7 +220,7 @@ class CmdLine:
             info = Gio.DesktopAppInfo.new(a["id"])
             cmd = app_commandline(info) if info else ""
             if cmd:
-                out.append({"name": a["name"], "desc": a["desc"], "icon": a["icon"], "cmd": cmd})
+                out.append({"name": a["name"], "desc": a["desc"], "icon": a["icon"], "cmd": cmd, "aliases": a.get("aliases", [])})
         return {"apps": out}
 
     def handle(self, req):
@@ -246,6 +246,12 @@ class CmdLine:
             return {"ok": bool(stagerec.raise_stage(str(req.get("key", ""))))}
         if op == "layouts" and req.get("area"):    # visual mode で選んだ範囲に当てはめた位置
             return self.layouts(req.get("area"))
+        if op == "closeprompt":                   # d で閉じようとした窓が出した確認を読む（win mode が、選べる一覧にする）
+            from . import closeprompt
+            return {"prompt": closeprompt.find(int(req.get("pid") or 0), req.get("title"))}
+        if op == "closepress":                    # 読んだ確認のボタンを押す
+            from . import closeprompt
+            return {"ok": closeprompt.press(int(req.get("pid") or 0), int(req.get("index", -1)), str(req.get("label", "")))}
         if op == "slots":
             return self.slots(floating=[int(x) for x in req.get("floating") or []])
         if op in ("monitors", "windows", "layouts", "sets", "commands", "groups", "apps", "save_preview", "group_members"):

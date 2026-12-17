@@ -30,3 +30,15 @@ export function runBareKeyShortcut(sym) {
     }
     return false;
 }
+
+// 入力欄 entry（St.Entry）に、IME の未確定の文字（変換中の文字）があるか。
+// GNOME 50 の Clutter では、入力欄の key-press-event につないだ処理が、IME より先にキーを受け取る
+// （IME へ渡すのは ClutterText 自身の処理で、つないだ処理のあとに動く）。変換中のキーは IME に任せるため、これで確かめる。
+export function imeComposing(entry) {
+    const ct = entry && entry.clutter_text;
+    try {
+        return !!(ct && typeof ct.has_preedit === 'function' && ct.has_preedit());
+    } catch (_e) {
+        return false;
+    }
+}
