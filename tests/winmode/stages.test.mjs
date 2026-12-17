@@ -1,6 +1,6 @@
 // extension/win-mode@local/stages.js（段の木をたどる計算）の試験。使い方: node tests/winmode/stages.test.mjs
 import assert from 'node:assert/strict';
-import {allStageWindows, ancestors, bboxOf, findStageNode, inside, isShown, nodeStage, nodeTitle, raiseList, relatives, sameRect, siblings, stageAt, stagePath, stageTiles, stageTitle, stageTree, step, thumbLayout} from '../../extension/win-mode@local/stages.js';
+import {allStageWindows, ancestors, bboxOf, findStageNode, inside, isShown, nodeStage, nodeTitle, raiseList, relatives, sameRect, siblings, stageAt, stagePath, stageTiles, stageTitle, stageTree, step, thumbLayout, treeLayout, fitOffset} from '../../extension/win-mode@local/stages.js';
 
 let n = 0;
 const t = (name, f) => { f(); n++; console.log(`ok ${name}`); };
@@ -119,5 +119,40 @@ t('thumbLayout: モニタ全体を縮めた座標（左上が原点）。範囲�
     assert.deepEqual(Lay.tiles.map(x => x.wins), [[1], []]);
     const tiny = thumbLayout([{rect: [1920, 0, 2, 2], wins: []}], [1920, 0, 2, 2], mon, 120);
     assert.deepEqual(tiny.tiles[0].thumb, [0, 0, 1, 1], '小さすぎても 1 px');
+});
+t('treeLayout: 根を上に、兄弟は横に並べ、親は子の真ん中。部分木どうしは重ならない', () => {
+    const mk = (k, kids = []) => { const o = {k, children: kids}; kids.forEach(c => { c.parent = o; }); return o; };
+    const lay = r => new Map(treeLayout(r, {w: 100, h: 50, gapX: 20, gapY: 30}).items.map(i => [i.node.k, [i.x, i.y]]));
+    // 利用者の例: full の子が v(1,1) と 2,1、2:1/1,1 は 2,1 の子（2,1 の真下に来る）
+    const a = lay(mk('full', [mk('v11'), mk('21', [mk('2:1/1,1')])]));
+    assert.deepEqual([...a], [['full', [60, 0]], ['v11', [0, 80]], ['21', [120, 80]], ['2:1/1,1', [120, 160]]]);
+    // 枝の太さが違っても、同じ深さの節は gapX 以上離れる
+    const r = mk('R', [mk('a', [mk('a1'), mk('a2'), mk('a3')]), mk('b'), mk('c', [mk('c1', [mk('c11'), mk('c12')])])]);
+    const L2 = treeLayout(r, {w: 100, h: 50, gapX: 20, gapY: 30});
+    const byDepth = new Map();
+    for (const it of L2.items) { const row = byDepth.get(it.y) || []; row.push(it.x); byDepth.set(it.y, row); }
+    for (const xs of byDepth.values()) { xs.sort((p, q) => p - q); for (let k = 1; k < xs.length; k++) assert.ok(xs[k] - xs[k - 1] >= 120, `重なり ${xs}`); }
+    const pos = new Map(L2.items.map(i => [i.node.k, i.x]));
+    assert.equal(pos.get('R'), (pos.get('a') + pos.get('c')) / 2, '親は最初と最後の子の真ん中');
+    assert.equal(pos.get('a'), pos.get('a2'));
+    assert.equal(Math.min(...pos.values()), 0, '左端は 0');
+    assert.equal(L2.width, Math.max(...pos.values()) + 100);
+    assert.equal(L2.height, 3 * 80 + 50);
+    const one = treeLayout(mk('x'), {w: 100, h: 50});
+    assert.deepEqual([one.items.length, one.edges.length, one.width, one.height], [1, 0, 100, 50]);
+    assert.deepEqual(treeLayout(null, {w: 1, h: 1}).items, []);
+});
+t('treeLayout: 線は、親の下から中ほどへ・子どうしの横・中ほどから子の上へ', () => {
+    const mk = (k, kids = []) => { const o = {k, children: kids}; kids.forEach(c => { c.parent = o; }); return o; };
+    const E = treeLayout(mk('p', [mk('a'), mk('b')]), {w: 100, h: 50, gapX: 20, gapY: 30, t: 2}).edges;
+    assert.deepEqual(E, [[109, 50, 2, 15], [49, 64, 122, 2], [49, 65, 2, 15], [169, 65, 2, 15]]);
+    const E1 = treeLayout(mk('p', [mk('a')]), {w: 100, h: 50, gapX: 20, gapY: 30, t: 2}).edges;
+    assert.deepEqual(E1, [[49, 50, 2, 15], [49, 65, 2, 15]], '子が 1 つなら横の線はない');
+});
+t('fitOffset: 収まれば真ん中、収まらなければ注目の節を真ん中へ（端より外は空けない）', () => {
+    assert.deepEqual(fitOffset([300, 100], [50, 0], [1000, 500]), [350, 200]);
+    assert.deepEqual(fitOffset([3000, 100], [1500, 50], [1000, 500]), [-1000, 200]);
+    assert.deepEqual(fitOffset([3000, 100], [100, 50], [1000, 500]), [0, 200], '左端の近くなら左に寄せる');
+    assert.deepEqual(fitOffset([3000, 100], [2900, 50], [1000, 500]), [-2000, 200], '右端の近くなら右に寄せる');
 });
 console.log(`${n} 件 ok`);

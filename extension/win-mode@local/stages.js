@@ -192,3 +192,59 @@ export function relatives(center, {max = 9, parents: maxParents = 3} = {}) {
     }
     return {center, parents, siblings: sibs, children, grand, more};
 }
+
+// ---- 段の一覧（z）の木の図 ----
+// 段の木を、根を上にした木の図に置く。各節は幅 w・高さ h の箱で、兄弟は左から木の順に並べる。
+// 配置は Reingold・Tilford の整った木（tidy tree）の考え方: 部分木を下から組み、隣の部分木の輪郭（深さごとの左端・右端）が
+// どの深さでも gapX 以上離れるまで右へずらし、親は最初と最後の子の真ん中に置く。
+// 返り値 {items: [{node, x, y}], edges: [[x, y, 幅, 高さ], …], width, height}。x・y は箱の左上（図の左上が原点）。
+// 線は、親の下の辺の中央から下へ、子どうしを結ぶ横の線、子の上の辺の中央へ下りる線（太さ t の矩形）。
+export function treeLayout(root, {w, h, gapX = 24, gapY = 36, t = 2} = {}) {
+    if (!root) return {items: [], edges: [], width: 0, height: 0};
+    const dx = new Map();                                  // 節 → 親の箱の左端から見た、自分の箱の左端
+    const place = n => {                                   // n の部分木の輪郭（n の箱の左端を 0 とした、深さごとの [左端, 右端]）
+        if (!n.children.length) return [[0, w]];
+        const kids = n.children.map(place);
+        const offs = [0];
+        let acc = kids[0].map(c => [...c]);
+        for (let k = 1; k < kids.length; k++) {
+            const c = kids[k];
+            let s = -Infinity;
+            for (let d = 0; d < Math.min(acc.length, c.length); d++) s = Math.max(s, acc[d][1] + gapX - c[d][0]);
+            offs.push(s);
+            c.forEach(([l, r], d) => { acc[d] = d < acc.length ? [Math.min(acc[d][0], l + s), Math.max(acc[d][1], r + s)] : [l + s, r + s]; });
+        }
+        const px = (offs[0] + offs[offs.length - 1]) / 2;
+        n.children.forEach((c, k) => dx.set(c, offs[k] - px));
+        return [[0, w], ...acc.map(([l, r]) => [l - px, r - px])];
+    };
+    place(root);
+    const items = [];
+    const walk = (n, x, depth) => {
+        items.push({node: n, x, y: depth * (h + gapY)});
+        for (const c of n.children) walk(c, x + dx.get(c), depth + 1);
+    };
+    walk(root, 0, 0);
+    const minX = Math.min(...items.map(it => it.x));
+    for (const it of items) it.x = Math.round(it.x - minX);
+    const at = new Map(items.map(it => [it.node, it]));
+    const edges = [];
+    for (const it of items) {
+        const kids = it.node.children.map(c => at.get(c));
+        if (!kids.length) continue;
+        const cx = it.x + w / 2, mid = it.y + h + gapY / 2;
+        edges.push([Math.round(cx - t / 2), it.y + h, t, Math.round(gapY / 2)]);
+        const xs = [cx, ...kids.map(k => k.x + w / 2)];
+        const x0 = Math.min(...xs), x1 = Math.max(...xs);
+        if (x1 - x0 > 0) edges.push([Math.round(x0 - t / 2), Math.round(mid - t / 2), Math.round(x1 - x0 + t), t]);
+        for (const k of kids) edges.push([Math.round(k.x + w / 2 - t / 2), Math.round(mid), t, Math.round(k.y - mid)]);
+    }
+    return {items, edges, width: Math.max(...items.map(it => it.x)) + w, height: Math.max(...items.map(it => it.y)) + h};
+}
+
+// 大きさ size の図を、大きさ area の窓に置くときのずらし。図が窓に収まる向きは真ん中に、収まらない向きは
+// 注目する位置 focus を窓の真ん中に寄せる（ただし図の端より外の空きは作らない）。はみ出した節は窓の端で見切れる。
+export function fitOffset(size, focus, area) {
+    const one = (s, f, a) => (s <= a ? Math.round((a - s) / 2) : Math.round(Math.min(0, Math.max(a - s, a / 2 - f))));
+    return [one(size[0], focus[0], area[0]), one(size[1], focus[1], area[1])];
+}

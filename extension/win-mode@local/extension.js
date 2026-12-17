@@ -22,14 +22,16 @@ import {runBareKeyShortcut} from './barekeys.js';
 import * as Background from 'resource:///org/gnome/shell/ui/background.js';
 import {ensureApps, nativeFlow, quote, routeNative} from './flows.js';
 import {assignHints, gridLayout, monitorInDirection, pickInDirection, stageLayout} from './positions.js';
-import {allStageWindows, ancestors, findStageNode, thumbLayout, inside as rectInside, isShown, nodeStage, nodeTitle, raiseList, relatives, siblings, stageAt, stagePath, stageTiles, stageTree, step} from './stages.js';
+import {allStageWindows, ancestors, findStageNode, fitOffset, thumbLayout, treeLayout, inside as rectInside, isShown, nodeStage, nodeTitle, raiseList, relatives, siblings, stageAt, stagePath, stageTiles, stageTree, step} from './stages.js';
 
 const SHRINK = 0.95;       // 窓を縮める割合（左上を基準に縮める）
 const LAYER_SCALE = 0.92;  // 画面全体を縮める割合（基準のモニタの中心に向けて。窓や影が、隣のモニタへはみ出さないように）
 const CHECK_SECONDS = 2;   // 窓の並びが変わっていないか確かめる間隔（変わっていれば、前もって取り直す）
 const HINT = 'hjkl 移る  f 札で選ぶ  Tab 直前  3G 番号  dj 閉じる  m 最小化  M 最大化  t 配置  o 重ねる  / 検索  HL 送る  [ ] 層  Space モニタ  u 戻す  C-r やり直し  : コマンド  ? 一覧  Esc 戻る';
 const THUMB = 120;          // 段の一覧の縮図の幅（px。高さはモニタの縦横比）
-const ICON = 28;           // 重なり（スタック）の窓を示すアプリのアイコンの大きさ（px）
+const ICON = 28;
+const NODE_PAD = 9;        // 段の一覧の木の図で、節の箱の内側の余白（CSS の余白 8px と枠 1px）
+const NODE_LABEL = 24;     // 同じく、縮図の下の名前の行の高さ（px）           // 重なり（スタック）の窓を示すアプリのアイコンの大きさ（px）
 const SHELF_H = 150;       // 段の外の窓（棚）を並べる、画面の下の帯の高さ（px）
 const LABEL_H = 26;        // f の格子で、窓の複製の上に出す名前の札の高さ
 const GRID_MARGIN = {left: 40, right: 40, top: 60, bottom: 90};   // f の格子を並べるとき、モニタの端に残す余白
@@ -1198,36 +1200,53 @@ export default class WinMode extends Extension {
         if (L && L.actors) L.actors.forEach(a => a.destroy());
     }
 
+    // 段の一覧（z）: 中心の節（L.cur）を含む木全体を、根を上にした木の図で出す。各節は縮図と名前の箱で、親と子を線で結ぶ。
+    // 番号 1〜9 は中心に近い節から（relatives の順）。番号のない遠い節も薄く描く。図が画面に収まらないときは、中心の節が
+    // 真ん中に来るようずらし、はみ出した節は枠の端で見切れさせる（続きがあることがわかる）。見出し（親・子など）は付けない。
     _showStageList() {
         const L = this._stageList;
         if (L.actors) L.actors.forEach(a => a.destroy());
         const rel = relatives(L.cur);
+        const nums = new Map([...rel.parents, ...rel.siblings, ...rel.children, ...rel.grand.flat()].map(e => [e.node, e.num]));
         const z = new Map([...global.get_window_actors()].map((a, k) => [a.meta_window.get_id(), k]));
         const d = this._toDrawn ? this._toDrawn(L.cur.rect) : L.cur.rect;
         const range = new St.Widget({style_class: 'winmode-range', x: d[0], y: d[1], width: d[2], height: d[3]});
+        let root = L.cur;
+        while (root.parent) root = root.parent;
+        const m = this._mon;
+        const NW = THUMB + 2 * NODE_PAD, NH = Math.round(THUMB * m.height / m.width) + 2 * NODE_PAD + NODE_LABEL;
+        const T = treeLayout(root, {w: NW, h: NH, gapX: 20, gapY: 32});
+        const vw = Math.min(T.width, m.width - 80), vh = Math.min(T.height, m.height - 120);
+        const me = T.items.find(it => it.node === L.cur) || T.items[0];
+        const [ox, oy] = fitOffset([T.width, T.height], [me.x + NW / 2, me.y + NH / 2], [vw, vh]);
         const box = new St.BoxLayout({style_class: 'winmode-stagelist', vertical: true});
-        const item = ({node, num}) => this._nodeItem(node, num === 0 ? '▶' : `${num}`, num === 0, z);
-        const head = text => box.add_child(new St.Label({style_class: 'winmode-stagelist-head', text}));
-        const more = rel.more, peek = n => (n ? [this._peekItem(n, z, 'right')] : []);
-        if (rel.parents.length || more.parents) {
-            head('親');
-            if (more.parents) box.add_child(this._nodeRow([this._peekItem(more.parents, z, 'up')]));
-            rel.parents.forEach(e => box.add_child(this._nodeRow([item(e)])));
+        const view = new St.Widget({style_class: 'winmode-stagetree', clip_to_allocation: true, width: vw, height: vh});
+        const inner = new St.Widget({x: ox, y: oy, width: T.width, height: T.height});
+        for (const [x, y, w, h] of T.edges) inner.add_child(new St.Widget({style_class: 'winmode-stagetree-edge', x, y, width: w, height: h}));
+        const front = this._data && this._data.stages;
+        for (const it of T.items) {
+            const n = it.node, num = n === L.cur ? 0 : nums.get(n);
+            const node = new St.BoxLayout({style_class: 'winmode-stagenode' + (num === 0 ? ' active' : '') + (num === undefined ? ' far' : ''),
+                vertical: true, x: it.x, y: it.y, width: NW, height: NH});
+            node.add_child(this._stageThumb(n, z));
+            const row = new St.BoxLayout({style_class: 'winmode-stagenode-row'});
+            row.add_child(new St.Label({style_class: 'winmode-stagerow-mark', text: num === 0 ? '▶' : num ? `${num}` : ''}));
+            const title = new St.Label({style_class: 'winmode-stagenode-title', x_expand: true,
+                text: nodeTitle(n) + (isShown(front, n.stage.key) ? '  いま' : '')});
+            title.clutter_text.set_ellipsize(Pango.EllipsizeMode.END);
+            row.add_child(title);
+            node.add_child(row);
+            inner.add_child(node);
         }
-        head(L.cur.parent ? '中心と兄弟' : '中心');
-        box.add_child(this._nodeRow([...rel.siblings.map(item), ...peek(more.siblings)]));
-        if (rel.children.length || more.children) { head('子'); box.add_child(this._nodeRow([...rel.children.map(item), ...peek(more.children)])); }
-        if (rel.grand.length || more.grand) {
-            head('孫（子の枝ごと）');
-            box.add_child(this._nodeRow([...rel.grand.flatMap((g, k) => [...(k ? [null] : []), ...g.map(item)]), ...peek(more.grand)]));
-        }
+        view.add_child(inner);
+        box.add_child(view);
         box.add_child(new St.Label({style_class: 'winmode-stagelist-hint', text: '1〜9 その段を中心に   Enter 中心の段に切り替える   Esc やめる'}));
         this._layer.add_child(range);
         this._layer.add_child(box);
         const [, w] = box.get_preferred_width(-1), [, h] = box.get_preferred_height(-1);
-        const m = this._mon;
         box.set_position(Math.round(m.x + Math.max(20, (m.width - w) / 2)), Math.round(m.y + Math.max(20, (m.height - h) / 2)));
         L.actors = [range, box];
+        L.view = {layout: T, offset: [ox, oy], size: [vw, vh]};
         L.entries = [...rel.parents, ...rel.siblings, ...rel.children, ...rel.grand.flat()].filter(e => e.num > 0);
     }
 
