@@ -222,7 +222,7 @@ def reconcile(state, windows, tol=DEFAULT_TOL, keep=(), mons=None):
       閉じた窓     → そのタイルを空にし、段の形は保つ
       動いた窓     → （ドラッグなど、置いた組の知らせがない動き）段の外へ追い出す
       記録にない窓 → 前面の段のタイルと同じ位置ならそのスタックに入れ、ほかは段の外
-      窓が 1 つも残らない段 → 消す（モニタの最後の 1 段は、形を残すために消さない）"""
+      その段にしかいない窓がない段 → 消す（前面の段と、モニタの最後の 1 段は消さない。_prune）"""
     state = copy.deepcopy(state)
     keep = set(keep)
     todo = {mon: m for mon, m in state["mons"].items() if mons is None or mon in mons}
@@ -257,13 +257,40 @@ def reconcile(state, windows, tol=DEFAULT_TOL, keep=(), mons=None):
 
 
 def _prune(m, tol=DEFAULT_TOL):
+    """段が消える条件。その段にしかいない窓が 1 つもない段は消す（窓がすべて、ほかに残る段との共有のタイルにいる段も）。
+    ただし前面の段は消さない（共有の窓だけで型を当て直した直後など）。消すと、ほかの段の窓がその段だけの窓になることがあるので、
+    1 つ消すたびに数え直す（古く使った段から見る）。モニタの最後の 1 段は、形を残すために消さない。"""
     alive = [st for st in m["stages"] if _wins_of(m, st["tiles"], tol)]
     if not alive and m["stages"]:
-        alive = [next((st for st in m["stages"] if st["key"] == m.get("front")), max(m["stages"], key=lambda st: st.get("used", 0)))]
+        alive = [next((st for st in m["stages"] if st["key"] == m.get("front")), max(m["stages"], key=_used))]
+    front = next((st for st in alive if st["key"] == m.get("front")), None) or max(alive, key=_used, default=None)
+    gone = True
+    while gone and len(alive) > 1:
+        gone = False
+        for st in sorted(alive, key=_used):
+            if st is front:
+                continue
+            others = {w for o in alive if o is not st for w in _wins_of(m, o["tiles"], tol)}
+            if not set(_wins_of(m, st["tiles"], tol)) - others:
+                alive.remove(st)
+                gone = True
+                break
     m["stages"] = alive
     m["cells"] = [c for c in m["cells"] if any(any(same(_r(c["tile"]), _r(t), tol) for t in st["tiles"]) for st in alive)]
     if not any(st["key"] == m.get("front") for st in alive):
         m["front"] = None
+    keys = {st["key"] for st in alive}
+    m["zorder"] = [k for k in m.get("zorder", []) if k in keys]
+
+
+def prune(state, mons=None, tol=DEFAULT_TOL):
+    """段が消える条件（_prune）を当て直した記録（元は変えない）。mons を渡すと、そのモニタだけ。
+    重なり順で前面の段を決めた（follow_z）あとに呼ぶと、今見えている段を前面として数える。"""
+    state = copy.deepcopy(state)
+    for mon, m in state["mons"].items():
+        if mons is None or mon in mons:
+            _prune(m, tol)
+    return state
 
 
 # ---------------------------------------------------------------- 前面の段

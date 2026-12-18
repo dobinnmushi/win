@@ -143,15 +143,17 @@ def ensure(wc, cfg, state, screens=None, ws=None):
 
 def current(wc, cfg, screens=None, floating=()):
     """今の窓に合わせた記録と段の外の窓: (記録, {キー: [窓の ID, ...]}, 窓, デスクトップの番号)。記録を Shell には書き戻さない。
-    段の並びは、今の窓の重なり順に合わせる（floating の窓は数えない。stages.follow_z）。"""
+    段の並びは、今の窓の重なり順に合わせる（floating の窓は数えない。stages.follow_z）。そのあと段が消える条件を当て直す。"""
     from .dbus import normal_windows
     from .screen import all_screens
     screens = screens if screens is not None else all_screens()
     wins, ws = windows_now(wc, cfg, screens)
     state = ensure(wc, cfg, get(), screens, ws)
-    state, out = stages.reconcile(state, wins, mons={mon_key(ws, s) for s in screens})
+    mons = {mon_key(ws, s) for s in screens}
+    state, out = stages.reconcile(state, wins, mons=mons)
     z = {w["id"]: k for k, w in enumerate(normal_windows(wc))}         # 下 → 上の順なので、大きいほど手前
     state = stages.follow_z(state, z, floating)
+    state = stages.prune(state, mons)        # 今見えている段を前面として、共有の窓しかない段を消す
     return state, out, wins, ws
 
 
