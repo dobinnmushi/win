@@ -36,11 +36,12 @@ def logical_rect(lm, monitors):
 
 
 class Screen:
-    """基準にするモニタ（論理領域と、主モニタか）。作り直さない限り変わらない。作業領域はここから求める。"""
-    __slots__ = ("rect", "primary", "name")
+    """基準にするモニタ（論理領域と、主モニタか）。作り直さない限り変わらない。作業領域はここから求める。
+    name は差し口の名前（例 eDP-1）、ident はモニタそのものの見分け方（monitor_ident。段の記録の鍵に使う）。"""
+    __slots__ = ("rect", "primary", "name", "ident")
 
-    def __init__(self, rect, primary, name=None):
-        self.rect, self.primary, self.name = tuple(rect), bool(primary), name
+    def __init__(self, rect, primary, name=None, ident=None):
+        self.rect, self.primary, self.name, self.ident = tuple(rect), bool(primary), name, ident
 
     def work_area(self, cfg):
         """タイルを置ける領域（上下左右の余白を除く）。上部バーは主モニタにしか出ないので、その高さの余白は主モニタだけに適用する。"""
@@ -49,6 +50,22 @@ class Screen:
         if not self.primary:
             i["top"] = 0
         return x + i["left"], y + i["top"], w - i["left"] - i["right"], h - i["top"] - i["bottom"]
+
+
+def monitor_ident(spec):
+    """モニタの見分け方。GNOME（mutter の meta-logical-monitor.c の generate_id）と同じ規則で、EDID のメーカー・型番・シリアル番号が
+    そろっていれば "EDID:メーカー:型番:シリアル"、どれかが分からなければ "CONNECTOR:差し口の名前"。ドックで差し口の名前が変わっても、
+    シリアル番号のあるモニタは同じものとみなせる（win-helper の placemem.js の monitorId と同じ）。spec は DisplayConfig の
+    (差し口, メーカー, 型番, シリアル)。"""
+    connector, vendor, product, serial = (tuple(spec) + (None,) * 4)[:4]
+    if any(v in (None, "", "unknown") for v in (vendor, product, serial)):
+        return f"CONNECTOR:{connector}"
+    return f"EDID:{vendor}:{product}:{serial}"
+
+
+def make_screen(rect, lm):
+    """論理モニタ lm（DisplayConfig の GetCurrentState の 1 件）の Screen。名前と見分け方は、その最初の物理モニタから。"""
+    return Screen(rect, lm[4], lm[5][0][0], monitor_ident(lm[5][0]))
 
 
 def find_screen(choice=None):
@@ -82,13 +99,13 @@ def find_screen(choice=None):
         chosen = next(((lm, r) for lm, r in rects if choice in [c[0] for c in lm[5]]), None)
         if chosen is None:
             raise WinError(tr("モニタが見つかりません: {0}（使えるのは primary, current, {1}）").format(choice, ', '.join(names)))
-    return Screen(chosen[1], chosen[0][4], chosen[0][5][0][0])
+    return make_screen(chosen[1], chosen[0])
 
 
 def all_screens():
     """すべてのモニタ（Screen）。左から右（同じなら上から下）の順。"""
     monitors, logical = display_state()
-    return [Screen(r, lm[4], lm[5][0][0]) for lm, r in sorted(((lm, logical_rect(lm, monitors)) for lm in logical),
+    return [make_screen(r, lm) for lm, r in sorted(((lm, logical_rect(lm, monitors)) for lm in logical),
                                                               key=lambda t: (t[1][0], t[1][1]))]
 
 

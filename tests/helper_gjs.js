@@ -7,6 +7,7 @@ const wm = {
     get_active_workspace_index() { return this.cur; },
     get_n_workspaces() { return this.n; },
     get_workspace_by_index(i) { const me = this; return {activate(_t) { me.cur = i; }}; },
+    get_active_workspace() { return {get_work_area_for_monitor: () => ({x: 0, y: 0, width: 1000, height: 1000})}; },
 };
 const logFile = GLib.getenv('HELPER_FLASH_LOG');
 const log = line => GLib.file_set_contents(logFile, (GLib.file_test(logFile, GLib.FileTest.EXISTS) ? new TextDecoder().decode(GLib.file_get_contents(logFile)[1]) : '') + line + '\n');
@@ -19,9 +20,14 @@ globalThis.mockShell = {
     Clutter: {AnimationMode: {EASE_OUT_QUAD: 0}},
     St: {Widget},
     Main: {uiGroup: {add_child() {}}},
+    Meta: {WindowType: {NORMAL: 0}},
 };
+// モニタの構成の見張り（placetrack.js）が繋ぐ相手。ここでは繋がるだけで、信号は出さない（流れは tests/placetrack_gjs.js で確かめる）
+const quiet = {connect: () => 1, disconnect() {}};
+const monitorManager = {...quiet, get_logical_monitors: () => []};
 const win = {get_frame_rect: () => ({x: 100, y: 200, width: 800, height: 600}), maximized_horizontally: false, maximized_vertically: false};
-globalThis.global = {workspace_manager: wm, get_current_time: () => 0, display: {focus_window: win}};
+globalThis.global = {workspace_manager: wm, get_current_time: () => 0, display: {...quiet, focus_window: win},
+    backend: {get_monitor_manager: () => monitorManager}, get_window_actors: () => []};
 const mod = await import(`file://${GLib.getenv('HELPER_COPY')}`);
 const ext = new mod.default();
 ext.enable();

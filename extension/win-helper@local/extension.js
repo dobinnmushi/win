@@ -5,6 +5,8 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
+import {PlacementTracker} from './placetrack.js';
+
 // win（~/projects/win）が使う D-Bus。名前 org.local.WinHelper、パス /org/local/WinHelper。
 // 窓の操作は Window Calls（window-calls@domandoman.xyz）が持っているので、ここには Window Calls にないものだけを置く。
 const IFACE = `<node>
@@ -51,6 +53,9 @@ const IFACE = `<node>
       <arg type="u" direction="in" name="id"/>
       <arg type="b" direction="out"/>
     </method>
+    <method name="PlacementsGet">
+      <arg type="s" direction="out" name="json"/>
+    </method>
   </interface>
 </node>`;
 
@@ -63,9 +68,22 @@ export default class WinHelper extends Extension {
         this._nameId = Gio.bus_own_name_on_connection(
             Gio.DBus.session, 'org.local.WinHelper',
             Gio.BusNameOwnerFlags.NONE, null, null);
+        // モニタをつなぎ直したときに窓を戻す（placetrack.js）。段の記録も構成ごとに出し入れする。
+        this._placements = new PlacementTracker({
+            getStages: () => this._stages ?? '',
+            setStages: json => { this._stages = json; },
+            pin: (id, x, y, w, h, ms) => this.Pin(id, x, y, w, h, ms),
+        });
+        try {
+            this._placements.enable();
+        } catch (e) {
+            console.error(`win-helper: モニタの構成の見張りを始められませんでした: ${e}`);
+        }
     }
 
     disable() {
+        this._placements?.disable();
+        this._placements = null;
         for (const p of [...(this._pins?.values() ?? [])])
             this._unpin(p);
         if (this._flashTimer) {
@@ -112,6 +130,11 @@ export default class WinHelper extends Extension {
             return false;
         this._stages = this._snaps.get(id);
         return true;
+    }
+
+    // モニタの構成ごとの窓の記憶の要約（調べもの用。gdbus call で見る）。
+    PlacementsGet() {
+        return JSON.stringify(this._placements?.info() ?? null);
     }
 
     // いまのデスクトップの番号（0 から）と、デスクトップの数（動的ワークスペースでは、末尾の空のものを含む）。
