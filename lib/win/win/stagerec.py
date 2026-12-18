@@ -81,6 +81,13 @@ def _workspace(wins):
 
 
 def mon_key(ws, screen):
+    """段の記録の鍵（デスクトップの番号:モニタ）。モニタは差し口の名前ではなく、モニタそのものの見分け方（Screen.ident）で持つので、
+    ドックで差し口の名前が変わっても、同じモニタの記録が使える。見分け方が分からない Screen（試験など）は差し口の名前。"""
+    return f"{ws}:{getattr(screen, 'ident', None) or screen.name}"
+
+
+def _old_key(ws, screen):
+    """以前の鍵（差し口の名前）。これで記録したものがあれば、新しい鍵へ移す（ensure）。"""
     return f"{ws}:{screen.name}"
 
 
@@ -136,7 +143,10 @@ def ensure(wc, cfg, state, screens=None, ws=None):
     ws = ws if ws is not None else _workspace(normal_windows(wc))
     state = state if state is not None else stages.empty_state()
     for s in screens:
-        if mon_key(ws, s) not in state["mons"]:
+        key, old = mon_key(ws, s), _old_key(ws, s)
+        if key not in state["mons"] and old != key and old in state["mons"]:
+            state = dict(state, mons={(key if k == old else k): v for k, v in state["mons"].items()})
+        if key not in state["mons"]:
             state = _inferred(wc, cfg, s, state, ws)
     return state
 

@@ -203,6 +203,19 @@ lr = next(x for x in cl.layouts([0, 0, 1000, 500])["layouts"] if x["name"] == "l
 check("layouts に範囲を添えると、その範囲を分ける", [r[0] + r[2] <= 1000 and r[3] == 500 for r in lr["rects"]], [True, True])
 check("layout_expr も同じ", cl.layout_expr("1,1", [100, 0, 400, 300])["rects"][0][:2], [100, 0])
 
+# モニタの見分け方（段の記録の鍵）。GNOME と同じ規則: EDID がそろえば EDID、どれか分からなければ差し口の名前
+check("EDID がそろったモニタ", screen.monitor_ident(("DP-1", "LEN", "E27Q-40", "V1")), "EDID:LEN:E27Q-40:V1")
+check("シリアルが分からないモニタは差し口の名前", screen.monitor_ident(("eDP-1", "BOE", "0x0b9a", "unknown")), "CONNECTOR:eDP-1")
+check("空のシリアルも同じ", screen.monitor_ident(("HDMI-1", "GSM", "LG", "")), "CONNECTOR:HDMI-1")
+DOCK = screen.Screen((0, 0, 1000, 1000), True, "DP-5", "EDID:LEN:E27Q-40:V1")
+check("鍵は差し口の名前ではなくモニタそのもの", stagerec.mon_key(0, DOCK), "0:EDID:LEN:E27Q-40:V1")
+check("見分け方のない Screen は、これまでどおり差し口の名前", stagerec.mon_key(0, SCREEN), "0:A")
+old_rec = {"version": 2, "next": 1, "mons": {"0:DP-5": {"stages": [], "cells": [], "front": None, "zorder": []},
+                                              "1:DP-5": {"stages": [], "cells": [], "front": None, "zorder": []}}}
+moved = stagerec.ensure(wc, screen.load_config(), old_rec, [DOCK], 0)
+check("差し口の名前で記録していたものは、新しい鍵へ移す（ほかのデスクトップのものはそのまま）", sorted(moved["mons"]), ["0:EDID:LEN:E27Q-40:V1", "1:DP-5"])
+check("移したものは中身を変えない", moved["mons"]["0:EDID:LEN:E27Q-40:V1"], old_rec["mons"]["0:DP-5"])
+
 # 拡張がない（古い）ときは何もしない
 def missing(*a):
     raise stagerec.WinError("no helper")

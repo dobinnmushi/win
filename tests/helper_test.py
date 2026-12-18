@@ -50,6 +50,11 @@ assert n == 1, "extension.js の D-Bus の名前の形が変わった"
 tmp = tempfile.mkdtemp(prefix="win-helper-")
 copy = os.path.join(tmp, "extension.js")
 open(copy, "w", encoding="utf-8").write(src)
+# extension.js が読む同じ場所のファイル（モニタの構成の見張り）。Meta は Shell の中にしかないので、模擬に差し替える
+for name in ("placetrack.js", "placemem.js"):
+    part = open(os.path.join(os.path.dirname(EXT), name), encoding="utf-8").read()
+    part = part.replace("import Meta from 'gi://Meta';", "const Meta = globalThis.mockShell.Meta;")
+    open(os.path.join(tmp, name), "w", encoding="utf-8").write(part)
 flash_log = os.path.join(tmp, "flash.log")
 env = dict(os.environ, HELPER_COPY=copy, HELPER_SECONDS="25", HELPER_FLASH_LOG=flash_log)
 p = subprocess.Popen(["gjs", "-m", os.path.join(ROOT, "tests", "helper_gjs.js")], env=env, stderr=subprocess.PIPE, text=True)
@@ -107,6 +112,12 @@ try:
     stagerec.put(rec)
     stagerec.restore(987654)
     check("段の記録: ない写しに戻そうとすると、記録を空にする（配置から読み直させる）", stagerec.get(), None)
+    # モニタの構成ごとの窓の記憶（PlacementsGet。中身の流れは tests/placetrack_gjs.js）
+    import json
+    out = subprocess.run(["busctl", "--user", "call", MOCK_NAME, "/org/local/WinHelper", "org.local.WinHelper", "PlacementsGet"],
+                         capture_output=True, text=True).stdout.strip()
+    got = json.loads(json.loads(out[2:])) if out.startswith("s ") else out
+    check("PlacementsGet（モニタのない模擬では、空の構成を覚えている）", got if isinstance(got, str) else (got["key"], got["frozen"]), ("", False))
     # コマンド（win desktop）の経路
     def cli(*args):
         r = subprocess.run([sys.executable, os.path.join(ROOT, "bin", "win"), "desktop", *args], capture_output=True, text=True)

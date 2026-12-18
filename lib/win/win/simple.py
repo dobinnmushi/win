@@ -8,7 +8,7 @@ from .i18n import tr
 from .screen import load_config
 from .layouts import LayoutParser, leaf_rects
 from .dbus import WindowCalls, find_windows, is_multi, normal_windows, targets
-from .screen import Screen, display_state, logical_rect
+from .screen import make_screen, display_state, logical_rect
 from .placement import place_settled
 from .undo import begin, entries, redo_last, undo_last
 from .placement import describe, launch, parse_window_spec
@@ -197,7 +197,7 @@ def cmd_send(args):
     wc = WindowCalls()
     cfg = load_config()
     monitors, logical = display_state()
-    screens = [Screen(r, lm[4], lm[5][0][0]) for lm, r in sorted(((lm, logical_rect(lm, monitors)) for lm in logical),
+    screens = [make_screen(r, lm) for lm, r in sorted(((lm, logical_rect(lm, monitors)) for lm in logical),
                                                                   key=lambda t: (t[1][0], t[1][1]))]      # 左から右へ
     if len(screens) < 2:
         raise WinError(tr("モニタが 1 枚だけです"))
