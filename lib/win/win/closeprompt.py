@@ -10,14 +10,26 @@ win mode の d で窓を閉じようとして、窓が閉じずに確認を出�
   本体の窓そのもの（道具ボタンが並ぶ）は、確認と取り違えないよう選ばない。
 
 AT-SPI の 1 回の問い合わせは TIMEOUT_MS で打ち切り、全体も DEADLINE 秒・MAX_NODES 個までしか見ない（応答しないアプリで止まらないように）。
+表計算の表・文書の本体など、子を自分で管理する部品の中はたどらない（LibreOffice Calc の表は子が何十億もあり、たどると終わらない）。
+
+補助プロセス（win _cmdline）からは、run_isolated で別のプロセスとして動かし、HARD_LIMIT 秒で打ち切る。
+AT-SPI の呼び出しがアプリ側で止まっても、補助プロセスの依頼の列（窓の一覧など）を巻き込まないため。
+press は別のプロセスで動かすので、読んだ確認を覚えておけない。find_press で、読み直してから押す。
 """
 
+import json
+import os
+import subprocess
+import sys
 import time
 
 MAX_NODES = 4000
+MAX_CHILDREN = 300        # 1 つの部品の子は、先頭からここまでしか見ない（表計算の表は子が何十億もある）
 DEADLINE = 2.5            # 秒
 TIMEOUT_MS = 800
 TEXT_LIMIT = 400
+
+HARD_LIMIT = 4.0          # 秒。別のプロセスとして動かすときの上限
 
 _last = {"pid": None, "buttons": []}       # 最後に読んだ確認のボタン（press で、同じものかを確かめて押す）
 
@@ -33,13 +45,16 @@ def _atspi():
     return Atspi
 
 
-def _children(acc):
+def _children(acc, limit=None):
+    """acc の子（先頭から MAX_CHILDREN 個まで）。limit を渡すと、打ち切りの時刻を過ぎたらそこでやめる。"""
     try:
-        n = acc.get_child_count()
+        n = min(acc.get_child_count(), MAX_CHILDREN)
     except Exception:
         return []
     out = []
     for i in range(n):
+        if limit is not None and time.monotonic() > limit[1]:
+            break
         try:
             c = acc.get_child_at_index(i)
         except Exception:
@@ -64,6 +79,18 @@ def _enabled(Atspi, acc):
         return False
 
 
+def _opaque(Atspi, acc):
+    """中を見ないもの: 子を自分で管理する部品（表計算の表・長い一覧など）と、文書の本体。確認のボタンはこの中に無い。"""
+    R = Atspi.Role
+    if _role(acc) in (R.TABLE, R.TREE_TABLE, R.TREE, R.LIST, R.DOCUMENT_SPREADSHEET, R.DOCUMENT_TEXT,
+                      R.DOCUMENT_PRESENTATION, R.DOCUMENT_WEB, R.DOCUMENT_FRAME):
+        return True
+    try:
+        return acc.get_state_set().contains(Atspi.StateType.MANAGES_DESCENDANTS)
+    except Exception:
+        return True
+
+
 def _walk(Atspi, top, limit):
     """top の下の、見えているものを先頭から順に（top を含む）。limit = [残りの個数, 打ち切りの時刻]。"""
     stack = [top]
@@ -73,7 +100,9 @@ def _walk(Atspi, top, limit):
         acc = stack.pop()
         limit[0] -= 1
         yield acc
-        stack.extend(reversed([c for c in _children(acc) if _showing(Atspi, c)]))
+        if acc is not top and _opaque(Atspi, acc):
+            continue
+        stack.extend(reversed([c for c in _children(acc, limit) if _showing(Atspi, c)]))
 
 
 def _role(acc):
@@ -159,16 +188,23 @@ def find(pid, title=None):
     limit = [MAX_NODES, time.monotonic() + DEADLINE]
     R = Atspi.Role
     boxes = []
-    for app in _children(desk):
+    apps = []
+    for app in _children(desk, limit):
         try:
-            if app.get_process_id() != pid:
-                continue
+            if app.get_process_id() == pid:
+                apps.append(app)
         except Exception:
             continue
-        for top in _children(app):
-            if title and _name(top) == title.strip() and _showing(Atspi, top):
-                boxes.append(top)                         # 別の窓として出た確認
-                continue
+    tops = [top for app in apps for top in _children(app, limit)]
+    # 先に、別の窓として出た確認（題名が同じ最上位のもの）。見つかれば、本体の窓の中は見ない
+    if title:
+        boxes = [top for top in tops if _name(top) == title.strip() and _showing(Atspi, top)]
+    if not boxes:
+        for top in tops:
+            if _role(top) in (R.DIALOG, R.ALERT) and _showing(Atspi, top):
+                boxes.append(top)
+    if not boxes:
+        for top in tops:
             for acc in _walk(Atspi, top, limit):
                 if _role(acc) in (R.DIALOG, R.ALERT):
                     boxes.append(acc)
@@ -204,3 +240,39 @@ def press(pid, index, label):
         return False
     _last["pid"], _last["buttons"] = None, []
     return ok
+
+
+def find_press(pid, title, index, label):
+    """確認を読み直し、index 番目のボタンが label のままなら押す。押せたら True。"""
+    if find(pid, title) is None:
+        return False
+    return press(pid, index, label)
+
+
+def run_isolated(args, limit=HARD_LIMIT):
+    """このモジュールを別のプロセスで動かし、答え（JSON）を返す。limit 秒を過ぎたら止めて None。"""
+    pkg_parent = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = dict(os.environ)
+    env["PYTHONPATH"] = pkg_parent + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    try:
+        r = subprocess.run([sys.executable, "-m", "win.closeprompt", json.dumps(args)], env=env,
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=limit)
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    try:
+        return json.loads(r.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return None
+
+
+def _main():
+    a = json.loads(sys.argv[1])
+    if a.get("op") == "press":
+        res = {"ok": find_press(int(a.get("pid") or 0), a.get("title"), int(a.get("index", -1)), str(a.get("label", "")))}
+    else:
+        res = {"prompt": find(int(a.get("pid") or 0), a.get("title"))}
+    sys.stdout.write(json.dumps(res, ensure_ascii=False) + "\n")
+
+
+if __name__ == "__main__":
+    _main()

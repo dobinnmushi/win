@@ -28,6 +28,7 @@ import {allStageWindows, findStage, fitOffset, inside as rectInside, isShown, ra
 const SHRINK = 0.95;       // 窓を縮める割合（左上を基準に縮める）
 const LAYER_SCALE = 0.92;  // 画面全体を縮める割合（基準のモニタの中心に向けて。窓や影が、隣のモニタへはみ出さないように）
 const CHECK_SECONDS = 2;   // 窓の並びが変わっていないか確かめる間隔（変わっていれば、前もって取り直す）
+export const LOAD_TIMEOUT_MS = 5000;   // モードに入ってから、窓の並びがこれだけ届かなければ、抜けて補助プロセスを起こし直す
 const HINT = 'hjkl 移る  f 札で選ぶ  Tab 直前  3G 番号  dj 閉じる  m 最小化  M 最大化  t 配置  o 重ねる  / 検索  HL 送る  [ ] 層  Space モニタ  u 戻す  C-r やり直し  : コマンド  ? 一覧  Esc 戻る';
 const THUMB = 120;          // 段の一覧の縮図の幅（px。高さはモニタの縦横比）
 const ICON = 28;
@@ -195,12 +196,13 @@ export default class WinMode extends Extension {
     _fetch() {
         if (this._fetching) return this._fetching;
         const sig = this._sig(), t0 = GLib.get_monotonic_time();
-        this._fetching = this._helper.request({op: 'slots', floating: [...(this._floating || [])]}).then(data => {   // 浮かせた窓は、段の並びを重なり順に合わせるとき数えない
+        const p = this._helper.request({op: 'slots', floating: [...(this._floating || [])]}).then(data => {   // 浮かせた窓は、段の並びを重なり順に合わせるとき数えない
             this.lastFetchMs = (GLib.get_monotonic_time() - t0) / 1000;           // 取るのにかかった時間（試験で見る）
             this._cache = {sig, data};
             return data;
-        }).finally(() => { this._fetching = null; });
-        return this._fetching;
+        }).finally(() => { if (this._fetching === p) this._fetching = null; });   // 起こし直したあとの新しい依頼の印は消さない
+        this._fetching = p;
+        return p;
     }
 
     _check() {
@@ -283,12 +285,12 @@ export default class WinMode extends Extension {
         this._cmd = new CommandLine({
             parent: this._root, helper: this._helper, getArea: () => this._mon,
             onRun: line => this._execLine(line, true),
-            onClose: () => { if (this._root) this._root.grab_key_focus(); },
+            onClose: () => this._refocus(),
             onPreview: wid => this._preview(wid),
         });
-        this._picker = new Picker({parent: this._root, getArea: () => this._mon});
+        this._picker = new Picker({parent: this._root, getArea: () => this._mon, onClose: () => this._refocus()});
         this._helpPanel = new HelpPanel({parent: this._root, getArea: () => this._mon,
-            onClose: () => { if (this._root) this._root.grab_key_focus(); }});
+            onClose: () => this._refocus()});
         ensureApps(this);                      // 起動できるアプリの一覧（モードに入るたびと、一覧を開くたびに取り直す）
         this._helper.warm();                   // 補助プロセス（候補を作る Python）を前もって起こす。`:` を押すころには準備ができている
         this._data = null;
@@ -302,16 +304,45 @@ export default class WinMode extends Extension {
         const token = this._token = {};
         const ready = (data, cached) => {
             if (this._token !== token || !this._root) return;
+            this._stopLoadTimer();
             this._start(data);
             this.lastEnter = {cached, ms: (GLib.get_monotonic_time() - t0) / 1000};
         };
         if (this._cache && this._cache.sig === this._sig()) {
             ready(this._cache.data, true);            // 変わっていない: Python を起こさず、その場で描く
         } else {
+            this._startLoadTimer(token);
             this._fetch().then(data => ready(data, false)).catch(e => {
                 console.error(`win-mode: ${e.message}`);
                 if (this._token === token) this._leave();
             });
+        }
+    }
+
+    // 補助プロセスが前の依頼で止まっていると、窓の並びが届かず、キーがたまるだけになる。そのときは抜けて、起こし直す
+    _startLoadTimer(token) {
+        this._stopLoadTimer();
+        this._loadId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, LOAD_TIMEOUT_MS, () => {
+            this._loadId = 0;
+            if (this._token === token && !this._data) this._loadTimedOut();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _stopLoadTimer() {
+        if (this._loadId) { GLib.source_remove(this._loadId); this._loadId = 0; }
+    }
+
+    // 窓の並びが LOAD_TIMEOUT_MS 届かなかった: モードを抜け、補助プロセスを止める（次の依頼で起こし直される）。モードの外なので、通知で知らせる
+    _loadTimedOut() {
+        console.error('win-mode: 窓の並びが届かないので、モードを抜けて補助プロセスを起こし直します');
+        this._leave();
+        this._helper.stop();
+        this._fetching = null;                 // 止めたプロセスへの依頼は待たない（次に入るときは、新しいプロセスに頼む）
+        try {
+            Main.notify('win mode', `窓の一覧が ${LOAD_TIMEOUT_MS / 1000} 秒たっても届かないので、win mode を抜けました。補助プロセスを起こし直したので、もう一度入れます。`);
+        } catch (e) {
+            console.error(`win-mode: 通知を出せません: ${e.message}`);
         }
     }
 
@@ -344,6 +375,7 @@ export default class WinMode extends Extension {
 
     _leave() {
         this._token = null;
+        this._stopLoadTimer();
         this._closeQueue = [];                 // 閉じるときの確認（closeprompt.js）: 残りは尋ねない
         if (this._closeAbort) this._closeAbort();
         this._hints = null;                // 札の部品は root と一緒に壊れる
@@ -479,17 +511,46 @@ export default class WinMode extends Extension {
         }
     }
 
+    // 開いている入力の部品（選択部品・コマンドライン・キー一覧。重なっていれば、あとから開く選択部品が手前）
+    _openPanel() {
+        return [this._picker, this._cmd, this._helpPanel].find(p => p && p.isOpen) || null;
+    }
+
+    // 部品が閉じたとき: まだ開いている部品があればその入力欄へ、なければモード（root）へ、入力先を戻す
+    _refocus() {
+        if (!this._root) return;
+        const p = this._openPanel();
+        if (p) p.focus();
+        else this._root.grab_key_focus();
+    }
+
     _onKeyInner(ev) {
-        if ((this._cmd && this._cmd.isOpen) || (this._picker && this._picker.isOpen) || (this._helpPanel && this._helpPanel.isOpen))
-            return Clutter.EVENT_PROPAGATE;      // コマンドライン・選択部品・キー一覧の入力は、その入力欄が受け取る
+        const panel = this._openPanel();
+        if (panel) {
+            if (panel.holds(global.stage.get_key_focus()))
+                return Clutter.EVENT_PROPAGATE;      // コマンドライン・選択部品・キー一覧の入力は、その入力欄が受け取る（入力欄が使わなかったキーも、ここへ来る）
+            // 部品は開いているのに、入力先がその外（見失った）: 入力先を戻す。Esc なら、その部品を閉じる（モードから出られなくならないように）
+            if (ev.get_key_symbol() === Clutter.KEY_Escape) panel.cancel();
+            else panel.focus();
+            return Clutter.EVENT_STOP;
+        }
         if (runBareKeyShortcut(ev.get_key_symbol())) return Clutter.EVENT_STOP;      // 変換・無変換など（モード中は GNOME のショートカットが止まるので、ここで実行する）
         const name = keyName(ev);
         if (name === null) return Clutter.EVENT_STOP;
         if (this._hints) { this._hintKey(name); return Clutter.EVENT_STOP; }      // 札の文字を打っているところ（f のあと）
         if (this._stageList) { this._stageListKey(name); return Clutter.EVENT_STOP; }      // 段の一覧のモード（z のあと）
         if (this._data) this._feed(name);
+        else if (name === 'Escape') this._leaveLoading();      // 窓の並びを待っている間の Esc は、ためずに、すぐ抜ける
         else this._pending.push(name);
         return Clutter.EVENT_STOP;           // モード中のキーは、すべてモードが受け取る
+    }
+
+    // 窓の並びが届く前の Esc: ためたキーは捨てて、入る前の窓に戻して抜ける（cancel と同じ）
+    _leaveLoading() {
+        const o = this._origin;
+        this._pending = [];
+        this._leave();
+        if (o) { try { o.activate(global.get_current_time()); } catch (_e) { /* 窓が閉じた */ } }
     }
 
     _feed(name) {

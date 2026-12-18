@@ -35,8 +35,11 @@ export class Helper {
         this._readLoop(proc);
         proc.wait_async(null, () => {
             if (this._proc === proc) this._proc = null;
-            for (const {reject} of this._pending.values()) reject(new Error('補助プロセスが終わりました'));
-            this._pending.clear();
+            for (const [id, p] of this._pending) {         // 終わったプロセスへの依頼だけ断る（起こし直した後の依頼は、新しいプロセスが答える）
+                if (p.proc !== proc) continue;
+                this._pending.delete(id);
+                p.reject(new Error('補助プロセスが終わりました'));
+            }
         });
     }
 
@@ -65,7 +68,7 @@ export class Helper {
         this._ensure();
         const id = ++this._seq;
         return new Promise((resolve, reject) => {
-            this._pending.set(id, {resolve, reject});
+            this._pending.set(id, {resolve, reject, proc: this._proc});
             try {
                 this._in.write_all(`${JSON.stringify({...obj, id})}\n`, null);
                 this._in.flush(null);
@@ -190,6 +193,18 @@ export class CommandLine {
         this._panel.hide();
         this._clearRows();
     }
+
+    // Esc と同じ: 閉じて、モードに戻る
+    cancel() {
+        this.close();
+        this._onClose();
+    }
+
+    // 入力先を、この部品の入力欄に戻す（ほかの部品が閉じたあとなど。win mode が入力先を見失わないように）
+    focus() { if (this._open) this._entry.grab_key_focus(); }
+
+    // actor が、この部品の中にあるか（いまの入力先が、この部品の中かを見る）
+    holds(actor) { return !!actor && this._panel.contains(actor); }
 
     destroy() {
         this._open = false;

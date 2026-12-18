@@ -12,6 +12,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 export const CLOSE_WAIT_MS = 1200;      // 閉じる要求のあと、残っていれば確認が出たとみなすまでの時間
 const RETRY_MS = 500;                   // 確認がまだアクセシビリティに出ていないときに、もう一度読むまでの時間
+const SLOW_US = 2000 * 1000;            // 1 回目の読み取りがこれより長くかかったら、読み直さない（補助プロセス側で 4 秒で打ち切る）
 
 const sleep = ms => new Promise(resolve => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => { resolve(); return GLib.SOURCE_REMOVE; }));
 
@@ -47,12 +48,17 @@ export function watchClose(ext, w) {
     });
 }
 
+// 選択部品・コマンドライン（:）・キー一覧（?）のどれかを使っている間は、確認の一覧を出さない（入力先を横取りしない）
+function busy(ext) {
+    return [ext._picker, ext._cmd, ext._helpPanel].some(p => p && p.isOpen);
+}
+
 async function next(ext) {
     if (ext._closeBusy) return;
     ext._closeBusy = true;
     try {
         while (ext._closeQueue && ext._closeQueue.length && ext._root) {
-            if (ext._picker && ext._picker.isOpen) { await sleep(RETRY_MS); continue; }   // 別の一覧を使っている間は待つ
+            if (busy(ext)) { await sleep(RETRY_MS); continue; }   // 別の一覧・: ・? を使っている間は待つ
             const w = ext._closeQueue.shift();
             if (alive(w)) await ask(ext, w);
         }
@@ -78,7 +84,13 @@ async function ask(ext, w) {
     let prompt = null;
     for (let k = 0; k < 2 && !prompt; k++) {
         if (k) await sleep(RETRY_MS);
+        const t0 = GLib.get_monotonic_time();
         try { prompt = (await ext._helper.request(req)).prompt; } catch (_e) { prompt = null; }
+        if (!alive(w) || !ext._root) return;
+        if (!prompt && GLib.get_monotonic_time() - t0 > SLOW_US) break;     // 読むのに時間がかかった（打ち切られた）: 読み直さず、確認の画面へ
+    }
+    while (busy(ext)) {                    // 読んでいる間に : や ? を開いた: 閉じるまで待つ（一覧も、モードを抜ける A も）
+        await sleep(RETRY_MS);
         if (!alive(w) || !ext._root) return;
     }
     if (!prompt || !prompt.buttons || !prompt.buttons.length) {
@@ -109,7 +121,7 @@ async function ask(ext, w) {
                 showing = false;
                 let ok = false;
                 try {
-                    ok = (await ext._helper.request({op: 'closepress', pid, index: it.value.index, label: it.value.label})).ok;
+                    ok = (await ext._helper.request({op: 'closepress', pid, title: req.title, index: it.value.index, label: it.value.label})).ok;
                 } catch (_e) { ok = false; }
                 if (ok) {
                     if (ext._refreshSoon) ext._refreshSoon(CLOSE_WAIT_MS);

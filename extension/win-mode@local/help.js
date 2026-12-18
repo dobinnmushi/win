@@ -100,6 +100,15 @@ export class HelpPanel {
         if (this._onClose) this._onClose();
     }
 
+    // Esc と同じ
+    cancel() { this.close(); }
+
+    // 入力先を、この部品の入力欄に戻す（ほかの部品が閉じたあとなど。win mode が入力先を見失わないように）
+    focus() { if (this._open) this._entry.grab_key_focus(); }
+
+    // actor が、この部品の中にあるか（いまの入力先が、この部品の中かを見る）
+    holds(actor) { return !!actor && this._panel.contains(actor); }
+
     destroy() {
         this._open = false;
         this._panel.destroy();

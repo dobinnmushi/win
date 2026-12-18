@@ -57,7 +57,7 @@ await t('残った窓の確認を一覧に出し、選んだボタンを押す',
     assert.match(ext._picker.opts.message, /変更を保存しますか/);
     ext._picker.close(); await ext._picker.opts.onSelect(ext._picker.opts.items[1]);
     await flush();
-    assert.deepEqual(ext.calls[1], {op: 'closepress', pid: 100, index: 1, label: '保存しない'});
+    assert.deepEqual(ext.calls[1], {op: 'closepress', pid: 100, title: null, index: 1, label: '保存しない'});
     assert.equal(ext.left, 0);
 });
 
@@ -78,6 +78,33 @@ await t('読めなければ、2 回試してから、モードを抜けて確認
     await flush();
     assert.equal(ext.calls.filter(c => c.op === 'closeprompt').length, 2);
     assert.equal(ext.left, 1); assert.deepEqual(activated, [6]);
+});
+
+await t('1 回目の読み取りが打ち切られる長さだったら、読み直さずに A にする', async () => {
+    activated = [];
+    const w = fakeWindow(9); windows = [w];
+    const ext = fakeExt({closeprompt: () => { globalThis.__now = (globalThis.__now ?? 0) + 4000 * 1000; return {prompt: null}; }});
+    cp.watchClose(ext, w);
+    await flush();
+    assert.equal(ext.calls.filter(c => c.op === 'closeprompt').length, 1);
+    assert.equal(ext.left, 1);
+    globalThis.__now = 0;
+});
+
+await t(': や ? を開いている間は、確認の一覧を出さずに待ち、閉じたら出す', async () => {
+    const w = fakeWindow(10); windows = [w];
+    const ext = fakeExt({closeprompt: {prompt: {title: '', text: '保存しますか', buttons: ['保存しない']}}});
+    ext._cmd = {isOpen: true};
+    cp.watchClose(ext, w);
+    await flush();
+    assert.equal(ext._picker.isOpen, false); assert.equal(ext.left, 0);
+    ext._cmd.isOpen = false; ext._helpPanel = {isOpen: true};
+    await flush();
+    assert.equal(ext._picker.isOpen, false);
+    ext._helpPanel.isOpen = false;
+    await flush();
+    assert.equal(ext._picker.isOpen, true);
+    ext._picker.opts.onCancel();
 });
 
 await t('複数の窓は 1 つずつ順に尋ねる', async () => {

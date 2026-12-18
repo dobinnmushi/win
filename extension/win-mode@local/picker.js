@@ -33,9 +33,11 @@ export function appIcon(cls) {
 }
 
 export class Picker {
-    constructor({parent, getArea}) {
+    // onClose(): 閉じた（入力先を戻すため。選んだ・取り消した、の処理より先に呼ぶ）
+    constructor({parent, getArea, onClose}) {
         this._parent = parent;
         this._getArea = getArea;
+        this._onClose = onClose;
         this._open = false;
         this._opts = null;
         this._items = [];
@@ -111,7 +113,21 @@ export class Picker {
         this._panel.hide();
         this._list.destroy_all_children();
         this._opts = null;
+        if (this._onClose) this._onClose();
     }
+
+    // Esc と同じ: 閉じて、取り消しを伝える
+    cancel() {
+        const opts = this._opts;
+        this.close();
+        if (opts && opts.onCancel) opts.onCancel();
+    }
+
+    // 入力先を、この部品の入力欄に戻す（ほかの部品が閉じたあとなど。win mode が入力先を見失わないように）
+    focus() { if (this._open) this._entry.grab_key_focus(); }
+
+    // actor が、この部品の中にあるか（いまの入力先が、この部品の中かを見る）
+    holds(actor) { return !!actor && this._panel.contains(actor); }
 
     destroy() {
         this._open = false;

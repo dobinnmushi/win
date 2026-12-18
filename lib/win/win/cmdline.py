@@ -247,11 +247,14 @@ class CmdLine:
         if op == "layouts" and req.get("area"):    # visual mode で選んだ範囲に当てはめた位置
             return self.layouts(req.get("area"))
         if op == "closeprompt":                   # d で閉じようとした窓が出した確認を読む（win mode が、選べる一覧にする）
+            from . import closeprompt             # 別のプロセスで、上限つきで（アプリ側で止まっても、ほかの依頼を待たせない）
+            res = closeprompt.run_isolated({"op": "find", "pid": req.get("pid"), "title": req.get("title")})
+            return {"prompt": (res or {}).get("prompt")}
+        if op == "closepress":                    # 読んだ確認のボタンを押す（読み直して、名前が同じときだけ）
             from . import closeprompt
-            return {"prompt": closeprompt.find(int(req.get("pid") or 0), req.get("title"))}
-        if op == "closepress":                    # 読んだ確認のボタンを押す
-            from . import closeprompt
-            return {"ok": closeprompt.press(int(req.get("pid") or 0), int(req.get("index", -1)), str(req.get("label", "")))}
+            res = closeprompt.run_isolated({"op": "press", "pid": req.get("pid"), "title": req.get("title"),
+                                            "index": req.get("index", -1), "label": req.get("label", "")})
+            return {"ok": bool((res or {}).get("ok"))}
         if op == "slots":
             return self.slots(floating=[int(x) for x in req.get("floating") or []])
         if op in ("monitors", "windows", "layouts", "sets", "commands", "groups", "apps", "save_preview", "group_members"):
@@ -262,6 +265,7 @@ class CmdLine:
 # 命令（run）の実行中でも、待たずに答える依頼。拡張は、命令の実行中に窓が動いて落ち着くたびに slots を頼んで描き直す
 # （窓を置き終えてからの確かめの待ち・起動した窓の見張りが終わるのを待たずに、画面の枠が窓に付いていく）。
 READ_DURING_RUN = ("slots",)
+ANSWER_ASIDE = ("closeprompt", "closepress")   # これが待ち行列にある・処理中の間も、READ_DURING_RUN は待たずに答える（アプリの応答しだいで数秒かかる）
 
 
 # 窓を動かさない命令。これ以外の命令（知らない語・拡張の命令も）は、layout が後回しにした確かめを止めてから実行する
@@ -285,6 +289,8 @@ def run_cmdline():
     wlock = threading.Lock()
     jobs = queue.Queue()                      # 依頼は、これまでどおり 1 つずつ、来た順に処理する（別のスレッドで）
     running = threading.Event()               # いま run を実行中か
+    aside = [0]                               # 待ち行列に入れてから、まだ終わっていない ANSWER_ASIDE の依頼の数
+    aside_lock = threading.Lock()
 
     def answer(req, fn):
         try:
@@ -332,6 +338,9 @@ def run_cmdline():
                 answer(req, lambda: cl.handle(req))
             finally:
                 running.clear()
+                if req.get("op") in ANSWER_ASIDE:
+                    with aside_lock:
+                        aside[0] -= 1
                 if cl.deferred is not None:
                     job, cl.deferred = cl.deferred, None
                     start_checking(job)
@@ -350,9 +359,12 @@ def run_cmdline():
         if not isinstance(req, dict):
             answer({}, lambda: {"error": "依頼は JSON のオブジェクトにしてください"})
             continue
-        if req.get("op") in READ_DURING_RUN and running.is_set():
+        if req.get("op") in READ_DURING_RUN and (running.is_set() or aside[0] > 0):
             answer(req, lambda req=req: cl.slots_during_run(req.get("floating")))
         else:
+            if req.get("op") in ANSWER_ASIDE:     # 入れた時点から数える（処理が始まる前に届いた slots も待たせない）
+                with aside_lock:
+                    aside[0] += 1
             jobs.put(req)
     jobs.put(None)
     th.join()
