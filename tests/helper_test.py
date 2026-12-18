@@ -100,7 +100,7 @@ try:
     check("段の記録: 最初は空", stagerec.get(), None)
     sid0, st0 = stagerec.snapshot()
     check("段の記録: 空のときの写し", (isinstance(sid0, int), st0), (True, None))
-    rec = {"version": 1, "next": 2, "mons": {"0:A": {"rect": [0, 0, 1, 1], "stages": [{"key": "s1", "expr": "lr", "cells": []}]}}}
+    rec = {"version": 2, "next": 2, "seq": 0, "mons": {"0:A": {"rect": [0, 0, 1, 1], "stages": [{"key": "s1", "expr": "lr", "cells": []}]}}}
     check("段の記録: StagesSet", stagerec.put(rec), True)
     check("段の記録: StagesGet は置いたものを返す", stagerec.get(), rec)
     sid1, st1 = stagerec.snapshot()
